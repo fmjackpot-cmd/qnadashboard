@@ -575,9 +575,13 @@
     el('meeting-role-viewer').onclick = () => setRole('viewer');
     el('meeting-close').onclick = () => dialog.close();
     dialog.addEventListener('close', () => { el('meeting-key').value = ''; });
+    const roomInput = el('meeting-room');
+    const meetingError = el('meeting-error');
+    roomInput.oninput = () => { meetingError.textContent = ''; };
     form.onsubmit = async event => {
       event.preventDefault();
-      const room = el('meeting-room').value.trim();
+      meetingError.textContent = '';
+      const room = roomInput.value.trim();
       const admin = roleMode === 'admin';
       const key = admin ? el('meeting-key').value.trim() : '';
       if (admin && !key) { el('meeting-error').textContent = '관리자 인증키를 입력해주세요.'; return; }
@@ -590,8 +594,11 @@
         await join(room, key, file, creating);
         el('meeting-pdf').value = '';
         pendingStartFile = null;
+        meetingError.textContent = '';
         dialog.close();
-      } catch (error) { el('meeting-error').textContent = error.message; }
+      } catch (error) {
+        if (roomInput.value.trim() === room) meetingError.textContent = error.message;
+      }
       finally { buttons.forEach(button => { button.disabled = false; }); }
     };
     el('meeting-message-open').onclick = () => {

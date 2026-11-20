@@ -24,6 +24,7 @@ for (const room of ['audit-2026', '2026 감사 회의']) test('meeting form auth
   let copied;
   let sharedState = null;
   let receiveBroadcast;
+  let releaseClosedResponse;
   const storedMessages = [];
   const loaded = [];
   const context = {
@@ -43,6 +44,13 @@ for (const room of ['audit-2026', '2026 감사 회의']) test('meeting form auth
     DASHBOARD_CONFIG: { meetingEndpoint: '/.netlify/functions/meeting' },
     DashboardMeeting: { getDocument: () => ({ ready: true, hosted: true, id: 'a'.repeat(64) }), getTarget: () => ({ mode: 'question', questionId: 3 }), getFile: () => pdf, showDocument: async () => {}, showTarget: async state => loaded.push(state) },
     fetch: async (url, options) => {
+      if (new URL(url).searchParams.get('room') === '종료된 회의') {
+        return { ok: false, status: 410, json: async () => ({ closed: true, error: '종료된 회의입니다. 새 회의 이름으로 개설해주세요.' }) };
+      }
+      if (new URL(url).searchParams.get('room') === '응답이 늦는 회의') {
+        await new Promise(resolve => { releaseClosedResponse = resolve; });
+        return { ok: false, status: 410, json: async () => ({ closed: true, error: '종료된 회의입니다.' }) };
+      }
       if (options.headers['Content-Type'] === 'application/pdf') {
         writes.push({ url: String(url), body: options.body, headers: options.headers });
         return { ok: true, json: async () => ({ document: descriptor }) };
@@ -79,10 +87,25 @@ for (const room of ['audit-2026', '2026 감사 회의']) test('meeting form auth
   assert.equal(elements.get('meeting-admin-fields').hidden, false);
   assert.equal(elements.get('meeting-admin-fields').disabled, false);
   assert.equal(elements.get('meeting-viewer').hidden, true);
-  elements.get('meeting-room').value = room;
+  const roomInput = elements.get('meeting-room');
+  const meetingError = elements.get('meeting-error');
+  roomInput.value = '종료된 회의';
   elements.get('meeting-key').value = 'test-only-key-never-share-this';
   elements.get('meeting-pdf').files = [pdf];
+  await elements.get('meeting-form').onsubmit({ preventDefault() {} });
+  assert.match(meetingError.textContent, /종료된 회의/);
+  roomInput.value = room;
+  roomInput.oninput?.();
+  assert.equal(meetingError.textContent, '', 'an error for the old room must clear when the name changes');
+  roomInput.value = '응답이 늦는 회의';
+  const oldAttempt = elements.get('meeting-form').onsubmit({ preventDefault() {} });
+  roomInput.value = room;
+  roomInput.oninput?.();
+  releaseClosedResponse();
+  await oldAttempt;
+  assert.equal(meetingError.textContent, '', 'a delayed error must not appear against the new room name');
   await elements.get('meeting-form').onsubmit({ preventDefault() {}, submitter: { id: 'meeting-admin' } });
+  assert.equal(meetingError.textContent, '');
   assert.equal(elements.get('meeting-key').value, '');
   elements.get('meeting-open').onclick();
   assert.equal(elements.get('meeting-heading').textContent, '회의 정보');
