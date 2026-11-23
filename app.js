@@ -33,7 +33,8 @@ function announceNavigation(mode, questionId = null) {
 window.DashboardMeeting = {
   getDocument: () => ({ ...meetingDocument }),
   getFile: () => currentPdfBytes && meetingDocument.ready ? new File([currentPdfBytes], currentPdfFileName, { type: 'application/pdf' }) : null,
-  getTarget: () => ({ mode: currentViewMode, questionId: currentViewMode === 'question' ? Number(selectedQuestionId) : null }),
+  getTarget: () => currentViewMode === 'question' && currentQuestion?.locationBasis !== 'unresolved'
+    ? { mode: 'question', questionId: Number(selectedQuestionId) } : { mode: 'toc', questionId: null },
   showDocument: document => loadSharedPdf(document),
   async showTarget(state) {
     if (state.document && (!meetingDocument.hosted || meetingDocument.id !== state.documentId || meetingDocument.shared?.fileId !== state.document.fileId)) {
@@ -47,6 +48,7 @@ window.DashboardMeeting = {
     if (state.mode === 'toc') await openTocView(true, false);
     else {
       if (!currentItems.some(item => Number(item.id) === state.questionId)) throw new Error('관리자가 선택한 문항을 찾지 못했습니다.');
+      if (currentItems.find(item => Number(item.id) === state.questionId)?.locationBasis === 'unresolved') throw new Error('문항의 본문 위치 확인이 필요합니다.');
       await openQuestion(state.questionId, true, false);
     }
     closeMobileSidebar();
@@ -200,14 +202,12 @@ function setupApiKeyModal() {
 
 // Global Page Mappings: PDF physical page vs Printed bottom page
 let pdfToPrintedMap = {};
-let printedToPdfMap = {};
 
 // Fast extraction of all pages text and bottom printed page numbers from PDF
 async function extractAllPagesText(pdfDoc) {
   const pages = [];
   const maxPages = pdfDoc.numPages;
   pdfToPrintedMap = {};
-  printedToPdfMap = {};
 
   for (let p = 1; p <= maxPages; p++) {
     try {
@@ -253,10 +253,6 @@ async function extractAllPagesText(pdfDoc) {
 
       if (detectedPrintedPage !== null && !isNaN(detectedPrintedPage) && detectedPrintedPage > 0) {
         pdfToPrintedMap[p] = detectedPrintedPage;
-        // Keep the earliest physical page for duplicate printed page if any
-        if (!printedToPdfMap[detectedPrintedPage]) {
-          printedToPdfMap[detectedPrintedPage] = p;
-        }
       }
       if (currentDocumentType === 'receipt') page.cleanup?.();
     } catch (err) {
@@ -278,15 +274,11 @@ async function extractAllPagesText(pdfDoc) {
       if (next === prev + 2) {
         const interpolated = prev + 1;
         pdfToPrintedMap[p] = interpolated;
-        if (!printedToPdfMap[interpolated]) {
-          printedToPdfMap[interpolated] = p;
-        }
         if (pages[p - 1]) pages[p - 1].printedPage = interpolated;
       }
     }
   }
 
-  console.log(`Printed page mapping established: ${Object.keys(printedToPdfMap).length} mapped pages out of ${maxPages} PDF pages.`);
   return pages;
 }
 
@@ -309,17 +301,19 @@ function analyzeDocumentStructure(pageTexts) {
     hasCover = true;
   }
 
-  // Check pages 1 to 6 for TOC characteristics
-  const maxCheckPages = Math.min(6, pageTexts.length);
-  for (let i = 0; i < maxCheckPages; i++) {
+  for (let i = 0; i < pageTexts.length; i++) {
     const pageObj = pageTexts[i];
     const text = pageObj.text;
     const hasTocTitle = /목\s*차|차\s*례|질의\s*목록|질의\s*순서/i.test(text);
     const qMatches = text.match(/[?？]|\b문항\s*\d+|\b질의\s*\d+/g) || [];
 
     // Page is considered TOC if it has TOC title OR has >= 3 questions in a single page
-    const isAnswerPage = /[【\[]\s*\d+\s*[】\]][\s\S]*【\s*답\s*변\s*】/.test(text);
-    if (isGroupedAuditToc(text) || (!isAnswerPage && (hasTocTitle || qMatches.length >= 3))) {
+    const isAnswerPage = /【\s*답\s*변\s*】|답\s*변\s*내\s*용/.test(text);
+    const leaderRows = /\d+[.)]\s+.{2,250}?(?:[·.]{3,}|…+)\s*\d+/.test(text);
+    const tocHeader = /^\s*(?:[-–—]\s*\d+\s*[-–—]\s*)?(?:목\s*차|차\s*례)(?:\s|$)/.test(text);
+    const followsToc = detectedTocPages.at(-1) === pageObj.pageNum - 1;
+    if (isGroupedAuditToc(text) || (!isAnswerPage && (tocHeader || leaderRows ||
+        ((i < 6 || followsToc) && (hasTocTitle || qMatches.length >= 3))))) {
       detectedTocPages.push(pageObj.pageNum);
     }
   }
@@ -330,196 +324,38 @@ function analyzeDocumentStructure(pageTexts) {
   };
 }
 
-// Search actual body pages using question brackets 【1】, 【2】 and keywords
-// High-Precision Title-to-Page Scoring Engine
-// Matches question titles against actual PDF page body text using:
-// 1. Clean No-Space Substring match (1000 pts)
-// 2. Top-of-page header area weighting (+500 pts)
-// 3. Significant phrase / token overlap ratio (+150~450 pts)
-// 4. Bracketed question number pattern (+300 pts)
-// 5. Sequential monotonicity constraint (page N >= page N-1)
-function buildQuestionPageIndex(pdfDoc, pageTexts) {
-  const pageCache = [];
-  for (let p = 1; p <= pdfDoc.numPages; p++) {
-    const rawText = pageTexts[p - 1]?.text || "";
-    // Clean string with all whitespace, brackets, punctuation removed
-    const cleanNoSpace = rawText.replace(/[\s\(\)\[\]\.\,\?\!\-_·ㆍ•「」『』<>\/\\~○●■▶◆\:\;]/g, '');
-    // Header snippet (first 600 characters) where question title boxes reside
-    const headerRaw = rawText.substring(0, 600);
-    const headerCleanNoSpace = headerRaw.replace(/[\s\(\)\[\]\.\,\?\!\-_·ㆍ•「」『』<>\/\\~○●■▶◆\:\;]/g, '');
-    const summaryMatch = headerRaw.match(/질\s*의\s*요\s*지\s*([\s\S]{3,300}?)\s*답\s*변\s*내\s*용/);
-    const summaryClean = summaryMatch
-      ? summaryMatch[1].replace(/[^가-힣a-zA-Z0-9]/g, '') : '';
-
-    // Detect if this page is a data/table heavy appendix page (e.g. 위원회 현황, 예산 집행 표)
-    const isTableHeavy = /(?:위원회명|집행률|예산액|집행액|불용액|천원|\b\d{1,3},\d{3}\b)/.test(rawText) &&
-      (rawText.match(/\b\d{1,3},\d{3}\b/g) || []).length >= 5;
-
-    pageCache.push({
-      pageNum: p,
-      rawText: rawText,
-      cleanNoSpace: cleanNoSpace,
-      headerCleanNoSpace: headerCleanNoSpace,
-      headingText: headerCleanNoSpace.replace(/[^가-힣a-zA-Z0-9]/g, ''),
-      summaryClean,
-      isTableHeavy: isTableHeavy
-    });
-  }
-  return pageCache;
+function titleKey(text) {
+  return String(text || '').replace(/^\s*\(\s*중기\s*\)/, '').replace(/[^가-힣a-zA-Z0-9]/g, '').toLowerCase();
 }
 
-// Common stopwords to exclude from token overlap
-const questionTitleStopWords = new Set([
-  "현황은", "사유는", "대책은", "계획은", "의견은", "방안은",
-  "최근", "대한", "관련", "따른", "기준", "운영", "지원",
-  "내역은", "이유는", "결과는", "사업", "추진", "어떠한가", "무엇인가"
-]);
-
-function prepareQuestionTitle(item, qId) {
-  const originalTitle = (item.title || "").trim();
-
-  // Strip any residual leading question numbers, bullets, noise from title
-  let pureTitle = originalTitle;
-  pureTitle = pureTitle.replace(/^(?:【\s*(?:문항\s*)?\d+\s*】|\[\s*문항\s*\d+\s*\]|\d{1,3}[.)]\s+)?\s*[○●■▶]?\s*/, '').trim();
-  if (!pureTitle) pureTitle = originalTitle;
-  item.title = pureTitle; // Update item title to purified title
-
-  // Clean title with no whitespace and no punctuation
-  // Planning-period labels are TOC metadata and may be absent from body headings.
-  const matchTitle = pureTitle.replace(/^\(\s*중기\s*\)\s*/, '');
-  const titleNoSpace = matchTitle.replace(/[\s\(\)\[\]\.\,\?\!\-_·ㆍ•「」『』<>\/\\~○●■▶◆\:\;]/g, '');
-
-  // Title token words (length >= 2, non-stopwords)
-  const titleTokens = matchTitle
-    .replace(/[\s\(\)\[\]\.\,\?\!\-_·ㆍ•「」『』<>\/\\~○●■▶◆\:\;]/g, ' ')
-    .split(' ')
-    .filter(w => w.length >= 2 && !questionTitleStopWords.has(w));
-
-  // Salient prefix phrase (first 8~12 chars)
-  const prefixSnippet = titleNoSpace.length >= 8
-    ? titleNoSpace.substring(0, Math.min(12, titleNoSpace.length))
-    : titleNoSpace;
-  const midSnippet = titleNoSpace.length >= 16
-    ? titleNoSpace.substring(4, 14)
-    : "";
-
-  // Bracket patterns for question number
-  const bracketRegex = new RegExp(`【\\s*${qId}\\s*】|\\[\\s*문항\\s*${qId}\\s*\\]|【\\s*문항\\s*${qId}\\s*】|\\b문항\\s*${qId}\\b`, 'i');
-  return { originalTitle, titleNoSpace, titleTokens, prefixSnippet, midSnippet, bracketRegex };
+function indexBodyStarts(pages, excluded) {
+  const starts = [];
+  pages.forEach((page, i) => {
+    const pageNum = page.pageNum || i + 1;
+    if (excluded.has(pageNum)) return;
+    const text = page.text.replace(/^\s*[-—–]\s*\d+\s*[-—–]\s*/, '');
+    const pattern = /(?:질\s*의\s*요\s*지|(?:^|\s)질의\s+|[【\[]\s*(\d+)\s*[】\]])\s*([^【】]{1,400}?)\s*(?:【\s*답\s*변\s*】|답\s*변\s*내\s*용|\s답변(?=\s))/g;
+    const matches = [...text.matchAll(pattern)];
+    for (const match of matches) {
+      starts.push({ pageNum, number: Number(match[1]) || null, marked: true,
+        key: titleKey(match[2].split('<')[0]), context: titleKey(match[0]) });
+    }
+    if (!matches.length && text.trim()) starts.push({ pageNum, key: titleKey(text.slice(0, 320)) });
+  });
+  return starts;
 }
 
-function scoreQuestionPage(pageInfo, title) {
-  const { titleNoSpace, titleTokens, prefixSnippet, midSnippet, bracketRegex } = title;
-  let score = 0;
-
-  // Body summaries sometimes omit the school name used in the TOC.
-  // An explicit question heading is stronger evidence than shared answer keywords.
-  const normalizedTitle = titleNoSpace.replace(/[^가-힣a-zA-Z0-9]/g, '');
-  if (pageInfo.summaryClean.length >= 6 && normalizedTitle.endsWith(pageInfo.summaryClean)) {
-    score += 1600;
-  }
-
-  // Tier 1: Complete title match (ignoring whitespace and punctuation)
-  if (titleNoSpace.length >= 5 && pageInfo.cleanNoSpace.includes(titleNoSpace)) {
-    score += 1000;
-    if (pageInfo.headerCleanNoSpace.includes(titleNoSpace)) {
-      score += 500;
-    }
-  }
-
-  // Tier 2: Salient prefix phrase match (first 8~12 characters)
-  if (prefixSnippet.length >= 6 && pageInfo.cleanNoSpace.includes(prefixSnippet)) {
-    score += 400;
-    if (pageInfo.headerCleanNoSpace.includes(prefixSnippet)) {
-      score += 300;
-    }
-  }
-
-  // Tier 3: Middle salient phrase match
-  if (midSnippet.length >= 6 && pageInfo.cleanNoSpace.includes(midSnippet)) {
-    score += 250;
-  }
-
-  // Tier 4: Significant token overlap
-  if (titleTokens.length > 0) {
-    let matchCount = 0;
-    let headerMatchCount = 0;
-    for (const token of titleTokens) {
-      if (pageInfo.cleanNoSpace.includes(token)) {
-        matchCount++;
-        if (pageInfo.headerCleanNoSpace.includes(token)) {
-          headerMatchCount++;
-        }
-      }
-    }
-
-    const matchRatio = matchCount / titleTokens.length;
-    if (matchRatio >= 0.8) score += 400;
-    else if (matchRatio >= 0.5) score += 250;
-    else if (matchRatio >= 0.3 && matchCount >= 2) score += 120;
-
-    score += headerMatchCount * 100;
-  }
-
-  // Tier 5: Bracketed question number match
-  if (bracketRegex.test(pageInfo.rawText)) {
-    score += 400;
-  }
-
-  // Anti-false-positive: Penalize pages that are data-heavy tables if title is not in the header
-  if (pageInfo.isTableHeavy && !pageInfo.headerCleanNoSpace.includes(prefixSnippet)) {
-    score -= 500;
-  }
-  return score;
-}
-
-function findQuestionPage(item, qId, title, pageCache, searchStart, prevFoundPage, printedToPdfMap) {
-  const { originalTitle } = title;
-  // If item was already directly mapped via printedToPdfMap from TOC, honor it directly!
-  let foundPage = null;
-  let bestPage = null;
-  let highestScore = 0;
-  const pageSearchStart = Math.max(searchStart, prevFoundPage);
-
-  if (item.startPdfPage && item.startPdfPage >= searchStart && item.startPdfPage <= pageCache.length) {
-    foundPage = item.startPdfPage;
-    console.log(`Question ${qId} ("${originalTitle.substring(0, 15)}...") directly mapped to PDF page ${foundPage} via printed page ${item.docPage}`);
-  } else if (item.docPage && !isNaN(parseInt(item.docPage, 10)) && printedToPdfMap[parseInt(item.docPage, 10)]) {
-    foundPage = printedToPdfMap[parseInt(item.docPage, 10)];
-    console.log(`Question ${qId} ("${originalTitle.substring(0, 15)}...") mapped to PDF page ${foundPage} via docPage ${item.docPage}`);
-  } else {
-    for (let p = pageSearchStart; p <= pageCache.length; p++) {
-      const pageInfo = pageCache[p - 1];
-      if (!pageInfo || pageInfo.cleanNoSpace.length < 20) continue;
-      const score = scoreQuestionPage(pageInfo, title);
-      // Track highest scoring page
-      if (score > highestScore) {
-        highestScore = score;
-        bestPage = p;
-      }
-
-      if (score >= 1200) {
-        break;
-      }
-    }
-
-    // Minimum confidence threshold: 220 points
-    if (highestScore >= 220 && bestPage !== null) {
-      foundPage = bestPage;
-      console.log(`Question ${qId} ("${originalTitle.substring(0, 15)}...") matched to PDF page ${foundPage} (score: ${highestScore})`);
-    } else {
-      foundPage = Math.min(pageCache.length, prevFoundPage);
-      console.warn(`Question ${qId} ("${originalTitle.substring(0, 15)}...") low match score (${highestScore}), placed at PDF page ${foundPage}`);
-    }
-  }
-  return foundPage;
-}
-
-function assignQuestionPageRanges(locatedItems, pdfDoc, pdfToPrintedMap) {
+function assignQuestionPageRanges(locatedItems, pdfDoc, pdfToPrintedMap, excluded, receipt) {
   for (let i = 0; i < locatedItems.length; i++) {
     const curr = locatedItems[i];
     const next = locatedItems[i + 1];
 
+    if (!curr.startPdfPage || (next && !next.startPdfPage)) {
+      curr.endPdfPage = curr.pageCount = null;
+      curr.docPage = String(pdfToPrintedMap[curr.startPdfPage] || '');
+      curr.physicalPageLabel = curr.startPdfPage ? '끝 쪽 확인 필요' : '위치 확인 필요';
+      continue;
+    }
     if (next && next.startPdfPage > curr.startPdfPage) {
       curr.endPdfPage = next.startPdfPage - 1;
     } else if (next && next.startPdfPage === curr.startPdfPage) {
@@ -528,6 +364,10 @@ function assignQuestionPageRanges(locatedItems, pdfDoc, pdfToPrintedMap) {
       curr.endPdfPage = pdfDoc.numPages;
     }
 
+    for (let p = curr.startPdfPage + 1; p <= curr.endPdfPage; p++) {
+      if (excluded.has(p)) { curr.endPdfPage = p - 1; break; }
+    }
+    if (receipt) while (curr.endPdfPage > curr.startPdfPage && !pdfToPrintedMap[curr.endPdfPage]) curr.endPdfPage--;
     curr.pageCount = Math.max(1, curr.endPdfPage - curr.startPdfPage + 1);
 
     // Format docPage based on BOTTOM PRINTED PAGE NUMBER as required
@@ -540,7 +380,7 @@ function assignQuestionPageRanges(locatedItems, pdfDoc, pdfToPrintedMap) {
         }
       }
     }
-    if (!startPrinted) startPrinted = curr.docPage || curr.startPdfPage;
+    if (!startPrinted) startPrinted = null;
 
     let endPrinted = pdfToPrintedMap[curr.endPdfPage];
     if (!endPrinted) {
@@ -553,7 +393,9 @@ function assignQuestionPageRanges(locatedItems, pdfDoc, pdfToPrintedMap) {
     }
     if (!endPrinted) endPrinted = startPrinted;
 
-    if (startPrinted !== endPrinted) {
+    if (!startPrinted) {
+      curr.docPage = '';
+    } else if (startPrinted !== endPrinted) {
       curr.docPage = `${startPrinted}~${endPrinted}`;
     } else {
       curr.docPage = `${startPrinted}`;
@@ -565,65 +407,99 @@ function assignQuestionPageRanges(locatedItems, pdfDoc, pdfToPrintedMap) {
   }
 }
 
-function verifyPrintedQuestionPage(mappedPage, title, pageCache, firstBodyPage) {
-  const key = title.titleNoSpace.replace(/[^가-힣a-zA-Z0-9]/g, '');
-  if (key.length < 6) return mappedPage;
-  // Require a heading boundary. A repeated title in an answer can be a reference.
-  const matches = page => page.summaryClean === key ||
-    page.headingText.startsWith(key) ||
-    page.headingText.includes('질의요지' + key) ||
-    page.headingText.includes('문항' + title.questionNumber + key) ||
-    page.headerCleanNoSpace.startsWith('【' + title.questionNumber + '】' + title.titleNoSpace);
-  if (pageCache[mappedPage - 1] && matches(pageCache[mappedPage - 1])) return mappedPage;
-  let candidate = null;
-  for (let p = firstBodyPage; p <= pageCache.length; p++) {
-    if (!matches(pageCache[p - 1])) continue;
-    if (candidate !== null) return mappedPage;
-    candidate = p;
-  }
-  if (candidate !== null) console.warn(`Question ${title.questionNumber}: corrected PDF page ${mappedPage} → ${candidate}`);
-  return candidate ?? mappedPage;
-}
-
 const tocRowTitle = Symbol('tocRowTitle');
+const physicalPage = Symbol('physicalPage');
 
-function locateQuestionsByContent(items, pdfDoc, pageTexts, detectedTocPages) {
-  if (!items || items.length === 0) return [];
-
-  const lastToc = (detectedTocPages && detectedTocPages.length > 0) ? Math.max(...detectedTocPages) : 0;
-  // Exclude TOC and cover pages from body search
-  let searchStart = Math.max(1, lastToc + 1);
-
-  // Skip any nearly blank transition pages
-  while (searchStart <= pdfDoc.numPages && (pageTexts[searchStart - 1]?.text || "").replace(/[^가-힣a-zA-Z0-9]/g, '').length < 15) {
-    searchStart++;
+function locateQuestionsByContent(items, pdfDoc, pageTexts, detectedTocPages = [], receipt = false) {
+  const excluded = new Set(detectedTocPages);
+  const starts = indexBodyStarts(pageTexts, excluded);
+  const printedPages = new Map();
+  const labels = { ...pdfToPrintedMap };
+  for (const [i, page] of pageTexts.entries()) {
+    const num = page.pageNum || i + 1;
+    if (page.printedPage) labels[num] = page.printedPage;
+    if (!labels[num] || excluded.has(num)) continue;
+    if (!printedPages.has(labels[num])) printedPages.set(labels[num], []);
+    printedPages.get(labels[num]).push(num);
   }
-  const pageCache = buildQuestionPageIndex(pdfDoc, pageTexts);
-  const groupedAudit = (detectedTocPages || []).some(p => isGroupedAuditToc(pageTexts[p - 1]?.text));
-  const locatedItems = [];
-  let prevFoundPage = searchStart;
-
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const qId = Number(item.id) || (i + 1);
-    const title = prepareQuestionTitle(item, qId);
-    let foundPage = findQuestionPage(item, qId, title, pageCache, searchStart, prevFoundPage, printedToPdfMap);
-    if (!groupedAudit && printedToPdfMap[parseInt(item.docPage, 10)] === foundPage) {
-      title.questionNumber = item.categoryNumber || qId;
-      foundPage = verifyPrintedQuestionPage(foundPage, title, pageCache, lastToc + 1);
+  const numbered = items.some(item => item.categoryNumber) && pageTexts.some(page =>
+    excluded.has(page.pageNum) && isGroupedAuditToc(page.text)) ? starts.filter(start => start.number) : null;
+  if (numbered && (numbered.length !== items.length || items.some((item, i) => item.categoryNumber !== numbered[i].number))) {
+    throw new Error(`목차 ${items.length}건과 본문의 대괄호 문항 번호가 일치하지 않습니다. 원본을 확인해주세요.`);
+  }
+  const rows = items.map(({ [tocRowTitle]: display, ...item }, index) => ({
+    ...item, id: Number(item.id) || index + 1, title: display || item.title,
+    tocPrintedPage: item.docPage || '', startPdfPage: numbered?.[index].pageNum || item.pageOnly || null,
+    locationBasis: numbered ? 'number' : item.pageOnly ? 'page' : 'unresolved'
+  }));
+  const candidates = rows.map(row => {
+    const key = titleKey(row.title);
+    const eligible = starts.filter(start => start.pageNum > (row.tocPage || 0));
+    const exact = eligible.filter(start => start.marked && start.key === key);
+    if (key && exact.length) return exact;
+    return eligible.filter(start => key && (start.marked ?
+      start.key === key || (start.key.length >= 6 && key.endsWith(start.key)) :
+      key.length >= 5 && start.key.startsWith(key)));
+  });
+  const claims = new Map(), used = new Set();
+  for (const list of candidates) for (const start of list) claims.set(start, (claims.get(start) || 0) + 1);
+  const assign = (i, start) => {
+    rows[i].startPdfPage = start.pageNum;
+    rows[i].locationBasis = 'heading';
+    used.add(start);
+  };
+  candidates.forEach((list, i) => {
+    if (!rows[i].startPdfPage && list.length === 1 && claims.get(list[0]) === 1) assign(i, list[0]);
+  });
+  const conflicts = new Set();
+  const anchors = rows.filter(row => row.startPdfPage);
+  for (const [i, row] of anchors.entries()) {
+    for (const later of anchors.slice(i + 1)) {
+      if (row.startPdfPage > later.startPdfPage) { conflicts.add(row); conflicts.add(later); }
     }
-    prevFoundPage = foundPage;
-
-    const { [tocRowTitle]: displayTitle, ...locatedItem } = item;
-    locatedItems.push({
-      ...locatedItem,
-      id: qId,
-      title: displayTitle || item.title,
-      startPdfPage: foundPage
-    });
   }
-  assignQuestionPageRanges(locatedItems, pdfDoc, pdfToPrintedMap);
-  return locatedItems;
+  for (const row of conflicts) { row.startPdfPage = null; row.locationBasis = 'unresolved'; }
+  rows.forEach((row, i) => {
+    if (row.startPdfPage || conflicts.has(row)) return;
+    const before = rows.slice(0, i).findLastIndex(other => other.startPdfPage);
+    const after = rows.findIndex((other, j) => j > i && other.startPdfPage);
+    const low = rows[before]?.startPdfPage || 1;
+    const high = rows[after]?.startPdfPage || pdfDoc.numPages;
+    let list = candidates[i].filter(start => start.pageNum >= low && start.pageNum <= high && !used.has(start));
+    const numbered = list.filter(start => start.number === (row.categoryNumber || row.id));
+    if (numbered.length) list = numbered;
+    const scoped = list.filter(start => [row.team, row.category, row.officer].some(label => label && start.context?.includes(titleKey(label))));
+    if (scoped.length) list = scoped;
+    const sameTitle = rows.slice(before + 1, after < 0 ? rows.length : after)
+      .filter(other => titleKey(other.title) === titleKey(row.title));
+    if (sameTitle.length === list.length && list.length && list.every(start => start.key === titleKey(row.title))) {
+      assign(i, list[sameTitle.indexOf(row)]); return;
+    }
+    if (list.length === 1 && (claims.get(list[0]) === 1 || numbered.length || scoped.length)) {
+      assign(i, list[0]); return;
+    }
+    const printed = parseInt(row.tocPrintedPage, 10);
+    const hits = (printedPages.get(printed) || []).filter(page => page >= low && page <= high && page > (row.tocPage || 0));
+    const repeatedHint = rows.some(other => other !== row && parseInt(other.tocPrintedPage, 10) === printed);
+    const headingOnPage = list.find(start => start.pageNum === hits[0]);
+    if (hits.length === 1 && (headingOnPage || (!repeatedHint && !candidates[i].length))) {
+      row.startPdfPage = hits[0];
+      row.locationBasis = 'printed';
+      if (headingOnPage) used.add(headingOnPage);
+    }
+  });
+  rows.forEach((row, i) => {
+    if (!row.appendix || !row.startPdfPage) return;
+    const low = Math.max(row.startPdfPage - 4, (rows[i - 1]?.startPdfPage || 0) + 1, 1);
+    const keywords = row.title.split(/\s+/).filter(word => word.length >= 2);
+    for (let p = row.startPdfPage - 1; p >= low && !excluded.has(p) && !labels[p]; p--) {
+      const text = titleKey(pageTexts[p - 1]?.text);
+      if (text && !keywords.some(word => text.includes(word) || word.includes(text))) break;
+      row.startPdfPage = p;
+    }
+  });
+  assignQuestionPageRanges(rows, pdfDoc, labels, excluded, receipt);
+  return rows;
 }
 
 // High-Precision Table-format TOC Parser (e.g. Financial Statements, 4-column tables: [순번 | 질의 목록 | 페이지 | 비고])
@@ -661,7 +537,7 @@ function parseTableToc(pageTexts, structure) {
     const qId = parseInt(m[1], 10);
     const rawTitle = m[2];
     const docPageStr = m[3].trim();
-    const docPageNum = parseInt(docPageStr, 10);
+
     const remarks = (m[4] || '').trim().replace(/\s+/g, ' ');
 
     if (remarks && remarks.length >= 2 && !/^\d+$/.test(remarks)) {
@@ -674,12 +550,6 @@ function parseTableToc(pageTexts, structure) {
       .replace(/\s+/g, ' ')
       .trim();
 
-    // Directly map docPage (printed page) to physical PDF page via printedToPdfMap
-    let startPdfPage = null;
-    if (!isNaN(docPageNum) && printedToPdfMap[docPageNum]) {
-      startPdfPage = printedToPdfMap[docPageNum];
-    }
-
     items.push({
       id: qId,
       team: "재정복지과",
@@ -687,7 +557,7 @@ function parseTableToc(pageTexts, structure) {
       officer: "",
       title: cleanTitle,
       docPage: docPageStr,
-      startPdfPage: startPdfPage,
+
       tocPage: targetPages[0] || 1,
       settle: "",
       explain: "",
@@ -705,33 +575,6 @@ function parseTableToc(pageTexts, structure) {
       const secType = m[1];
       const secName = (m[1] + ' ' + m[2]).trim().replace(/\s+/g, ' ');
       const secDocPageStr = m[3].trim();
-      const secDocPageNum = parseInt(secDocPageStr, 10);
-
-      let startPdfPage = null;
-      if (!isNaN(secDocPageNum) && printedToPdfMap[secDocPageNum]) {
-        startPdfPage = printedToPdfMap[secDocPageNum];
-
-        // Check if there is a divider/cover page (간지) immediately preceding this section
-        // e.g. "관 련 법 규" (PDF 119) before printed 111 (PDF 121)
-        // e.g. "재무결산 용어설명" (PDF 147) before printed 139 (PDF 149)
-        if (startPdfPage > 2) {
-          const secKeywords = [secType, ...secName.split(/\s+/)].filter(k => k.length >= 2);
-          let candidateStart = startPdfPage;
-          for (let checkP = startPdfPage - 1; checkP >= Math.max(1, startPdfPage - 4); checkP--) {
-            // Stop if preceding page has a printed footer (it belongs to previous section)
-            if (pdfToPrintedMap[checkP]) break;
-            const pText = (pageTexts[checkP - 1]?.text || '').replace(/\s+/g, '');
-            const matchesKeyword = secKeywords.some(kw => pText.includes(kw) || kw.includes(pText));
-            if (matchesKeyword || pText.length === 0) {
-              candidateStart = checkP;
-            } else {
-              break;
-            }
-          }
-          startPdfPage = candidateStart;
-        }
-      }
-
       items.push({
         id: secId++,
         team: "재정복지과",
@@ -739,7 +582,7 @@ function parseTableToc(pageTexts, structure) {
         officer: "",
         title: secName,
         docPage: secDocPageStr,
-        startPdfPage: startPdfPage,
+        appendix: true,
         tocPage: targetPages[targetPages.length - 1] || 1,
         settle: "",
         explain: "",
@@ -779,7 +622,7 @@ function parseDottedToc(pageTexts, structure) {
       if (!row || !team || Number(row[1]) !== items.length + 1 || Number(row[3]) < 1) return [];
       items.push({
         id: Number(row[1]), team, category, officer: '', title: row[2].trim(),
-        docPage: row[3], startPdfPage: printedToPdfMap[Number(row[3])] || null,
+        docPage: row[3],
         tocPage: page.pageNum, settle: '', explain: '', attach: '', opinion: ''
       });
       rest = rest.slice(row[0].length).trim();
@@ -866,16 +709,7 @@ function parseGroupedAuditToc(pageTexts, structure) {
         settle: '', explain: '', attach: '', opinion: '' });
     }
   }
-  const body = pageTexts.filter(p => !(structure.tocPages || []).includes(p.pageNum)).map(page => {
-    // Some sections omit the <department/officer> line entirely. The numbered
-    // question followed by the answer marker still identifies its first page.
-    const heading = /[【\[]\s*(\d+)\s*[】\]]\s*([\s\S]*?)【\s*답\s*변\s*】/.exec(page.text.slice(0, 900));
-    return heading ? { pageNum: page.pageNum, number: Number(heading[1]) } : null;
-  }).filter(Boolean);
-  if (body.length !== items.length || items.some((it, i) => it.categoryNumber !== body[i]?.number)) {
-    throw new Error(`목차 ${items.length}건과 본문의 대괄호 문항 번호가 일치하지 않습니다. 원본을 확인해주세요.`);
-  }
-  return items.map((item, i) => ({ ...item, startPdfPage: body[i].pageNum }));
+  return items;
 }
 
 function parseAuditToc(pageTexts, structure) {
@@ -897,7 +731,7 @@ function parseAuditToc(pageTexts, structure) {
       items.push({ id, title: columns[1].replace(/\s+/g, ' ').trim(),
         officer: (columns.groups.officer || '').replace(/\s+/g, ' '),
         category: columns.groups.category.replace(/\s+/g, ' '), team: columns.groups.team,
-        docPage, startPdfPage: printedToPdfMap[Number(docPage)] || null,
+        docPage,
         tocPage: page.pageNum, settle: '', explain: '', attach: '', opinion: '' });
     }
   }
@@ -1022,15 +856,6 @@ function parseRemainingQuestionLayouts(pageTexts, structure) {
             }
           }
 
-          // 3) Direct physical PDF page lookup via printedToPdfMap
-          let startPdfPage = null;
-          if (docPage) {
-            const startNum = parseInt(docPage.split(/[-~]/)[0], 10);
-            if (!isNaN(startNum) && printedToPdfMap[startNum]) {
-              startPdfPage = printedToPdfMap[startNum];
-            }
-          }
-
           items.push({
             id: questionCounter++,
             team: currentTeam || "행정과",
@@ -1039,7 +864,6 @@ function parseRemainingQuestionLayouts(pageTexts, structure) {
             title: cleanTitle,
             [tocRowTitle]: rowStart ? line.slice(rowStart.index + rowStart[0].length).replace(/\s+/g, " ").trim() : undefined,
             docPage: docPage,
-            startPdfPage: startPdfPage,
             tocPage: pageObj.pageNum,
             settle: "",
             explain: "",
@@ -1107,27 +931,22 @@ function parseReceiptToc(pageTexts) {
       const deptText = cell.filter(it => it.x >= 0.10 && it.x < 0.245).sort((a, b) => b.y - a.y || a.x - b.x).map(it => it.text).join('').replace(/[\s()（）]/g, '');
       const scope = receiptDepartmentInfo(deptText);
       const printed = Number(pageNumber.text.trim());
-      const body = pageTexts.find(p => p.pageNum > page.pageNum && p.printedPage === printed && !detectedToc.includes(p.pageNum));
-      if (!body) throw new Error(`목차 ${match[1]}번의 본문 ${printed}쪽을 찾지 못했습니다.`);
       rows.push({ id: Number(match[1]), title, team: scope.label, category: scope.label, departments: scope.departments,
         commonToAllDepartments: scope.commonToAllDepartments, officer: '',
-        docPage: String(printed), startPdfPage: body.pageNum, tocPage: page.pageNum, settle: '', explain: '', attach: '', opinion: '' });
+        docPage: String(printed), tocPage: page.pageNum, settle: '', explain: '', attach: '', opinion: '' });
     });
   }
   if (!rows.length) throw new Error('수감자료 목차를 찾지 못했습니다. 자료구분과 PDF 양식을 확인해주세요.');
   const declared = pageTexts.reduce((sum, page) => sum + [...page.text.replace(/\s/g, '').matchAll(/(?:공통요구자료|소관요구자료)\((\d+)건\)/g)].reduce((n, match) => n + Number(match[1]), 0), 0);
   if (declared && rows.length !== declared) throw new Error(`목차에 기재된 ${declared}건 중 ${rows.length}건만 읽었습니다. 원본 양식을 확인해주세요.`);
   rows.sort((a, b) => a.id - b.id);
-  if (new Set(rows.map(r => r.id)).size !== rows.length || rows.some((r, i) => i && r.startPdfPage <= rows[i - 1].startPdfPage)) throw new Error('수감자료 목차 순서가 맞지 않습니다. 원본을 확인해주세요.');
-  rows.forEach((row, i) => {
-    let end = (rows[i + 1]?.startPdfPage || pageTexts.length + 1) - 1;
-    while (end > row.startPdfPage && !pageTexts[end - 1]?.printedPage) end--;
-    row.endPdfPage = end;
-    row.pageCount = end - row.startPdfPage + 1;
-    const printedEnd = pageTexts[end - 1]?.printedPage;
-    if (printedEnd && String(printedEnd) !== row.docPage) row.docPage += `~${printedEnd}`;
-  });
-  return { items: rows, tocPages: detectedToc };
+  const located = locateQuestionsByContent(rows, { numPages: pageTexts.at(-1).pageNum }, pageTexts, detectedToc, true);
+  const missing = located.find(row => !row.startPdfPage);
+  if (missing) throw new Error(`목차 ${missing.id}번의 본문 ${missing.tocPrintedPage}쪽을 찾지 못했습니다.`);
+  if (new Set(rows.map(r => r.id)).size !== rows.length || located.some((row, i) => i && row.startPdfPage <= located[i - 1].startPdfPage)) {
+    throw new Error('수감자료 목차 순서가 맞지 않습니다. 원본을 확인해주세요.');
+  }
+  return { items: located, tocPages: detectedToc };
 }
 
 // ==========================================================================
@@ -1274,7 +1093,7 @@ async function parseUploadedPdf(pdfDoc, fileName) {
         officer: "",
         title: `${p}쪽 내용`,
         docPage: `${p}`,
-        startPdfPage: p,
+        [physicalPage]: p,
         endPdfPage: p,
         pageCount: 1,
         settle: "",
@@ -1301,7 +1120,7 @@ async function parseUploadedPdf(pdfDoc, fileName) {
         officer: (item.officer || item.author || "").trim(),
         title: (item.title || "").trim(),
         docPage: (item.docPage ? String(item.docPage).trim() : ""),
-        startPdfPage: item.startPdfPage || null,
+        appendix: item.appendix === true, tocPage: item.tocPage, pageOnly: item[physicalPage],
         settle: (item.settle ? String(item.settle).trim() : ""),
         explain: (item.explain ? String(item.explain).trim() : ""),
         attach: (item.attach ? String(item.attach).trim() : ""),
@@ -1412,8 +1231,8 @@ function renderQuestionList() {
         btn.className = `btn-q-num ${isActive ? 'active' : ''}`;
         btn.innerText = sidebarButtonLabel(item);
         const officerStr = item.officer ? `\n담당: ${item.officer}` : '';
-        const pageStr = item.docPage ? `문서 ${item.docPage}쪽` : `PDF ${item.startPdfPage}p`;
-        const tooltipStr = `[${grouped ? catName + ' ' : ''}문항 ${sidebarButtonLabel(item)}] ${pageStr} (PDF ${item.startPdfPage}p) ${item.title}${officerStr}`;
+        const pageStr = item.locationBasis === 'unresolved' ? '위치 확인 필요' : item.docPage ? `문서 ${item.docPage}쪽` : `PDF ${item.startPdfPage}p`;
+        const tooltipStr = `[${grouped ? catName + ' ' : ''}문항 ${sidebarButtonLabel(item)}] ${pageStr} ${item.title}${officerStr}`;
         btn.title = tooltipStr;
 
         btn.addEventListener('click', () => {
@@ -1445,7 +1264,7 @@ function renderQuestionList() {
           ? `<div class="q-title-refs">${refParts.map(r => `<span class="q-title-ref-tag">${r}</span>`).join('')}</div>`
           : '';
 
-        const pageLabel = item.docPage ? `문서 ${item.docPage}쪽` : `PDF ${item.startPdfPage}p`;
+        const pageLabel = item.locationBasis === 'unresolved' ? '위치 확인 필요' : item.docPage ? `문서 ${item.docPage}쪽` : `PDF ${item.startPdfPage}p`;
 
         itemEl.innerHTML = `
           <div class="q-title-top-row">
@@ -1604,7 +1423,7 @@ async function renderQuestionAnswerPage(pageNum, q, container) {
   const relPage = (pageNum - q.startPdfPage) + 1;
   const pageCount = q.pageCount || 1;
   const printedPageNum = pdfToPrintedMap[pageNum] || pageNum;
-  tag.innerText = `문항 ${qId} (${relPage}/${pageCount} 쪽) - 문서 ${printedPageNum}쪽 (PDF ${pageNum}p)`;
+  tag.innerText = q.endPdfPage === null ? `문항 ${qId} · PDF ${pageNum}쪽 · 끝 쪽 확인 필요` : `문항 ${qId} (${relPage}/${pageCount} 쪽) - 문서 ${printedPageNum}쪽 (PDF ${pageNum}p)`;
   card.appendChild(tag);
 
   const canvas = document.createElement('canvas');
@@ -1656,6 +1475,19 @@ async function renderCurrentView(autoFit = true) {
 
   renderQuestionList();
 
+  if (q.locationBasis === 'unresolved') {
+    viewportContainer.textContent = '본문 위치 확인 필요';
+    const title = document.getElementById('current-mode-title');
+    const pill = document.getElementById('badge-q-num-pill');
+    const badge = document.getElementById('current-view-mode-badge');
+    if (title) title.textContent = q.title;
+    if (pill) {
+      pill.textContent = sidebarButtonLabel(q);
+      pill.classList.remove('badge-toc-mode');
+    }
+    if (badge) badge.title = `${q.title} · 본문 위치 확인 필요`;
+    return;
+  }
   if (autoFit && zoomMode === 'fit') {
     const scale = await calcFitScale(q.startPdfPage);
     if (revision !== viewRenderRevision) return;
@@ -1693,7 +1525,7 @@ async function renderCurrentView(autoFit = true) {
   }
   const modeBadge = document.getElementById('current-view-mode-badge');
   if (modeBadge) {
-    const pageLabelStr = q.docPage ? `문서 ${q.docPage}쪽 (PDF ${q.startPdfPage}~${q.endPdfPage}p)` : `PDF ${q.startPdfPage}p`;
+    const pageLabelStr = q.endPdfPage === null ? q.physicalPageLabel : q.docPage ? `문서 ${q.docPage}쪽 (PDF ${q.startPdfPage}~${q.endPdfPage}p)` : `PDF ${q.startPdfPage}p`;
     const refText = refParts.length > 0 ? ` (${refParts.join(' · ')})` : '';
     modeBadge.title = `[문항 ${qId}] ${pageLabelStr} ${q.title}${refText}`;
   }
@@ -1701,7 +1533,7 @@ async function renderCurrentView(autoFit = true) {
   viewportContainer.innerHTML = '';
   viewportContainer.scrollTop = 0;
 
-  for (let p = q.startPdfPage; p <= q.endPdfPage; p++) {
+  for (let p = q.startPdfPage; p <= (q.endPdfPage ?? q.startPdfPage); p++) {
     if (revision !== viewRenderRevision) return;
     await renderQuestionAnswerPage(p, q, viewportContainer);
   }
@@ -1823,7 +1655,7 @@ async function openQuestion(questionId, autoFit = true, broadcast = true) {
   if (!q) return;
 
   currentQuestion = q;
-  if (broadcast) announceNavigation('question', targetId);
+  if (broadcast && q.locationBasis !== 'unresolved') announceNavigation('question', targetId);
   await renderCurrentView(autoFit);
 }
 
@@ -1880,10 +1712,10 @@ async function loadPdfBufferNow(buffer, fileName, hosted = false, documentType =
 
     // Initial Start: Open Question 1 or TOC
     if (currentItems.length > 0) {
-      currentQuestion = currentItems[0];
-      selectedQuestionId = currentItems[0].id;
+      currentQuestion = currentItems.find(item => item.startPdfPage) || currentItems[0];
+      selectedQuestionId = currentQuestion.id;
       renderQuestionList();
-      await openQuestion(currentItems[0].id, true, false);
+      await openQuestion(selectedQuestionId, true, false);
     } else {
       renderQuestionList();
       await openTocView(true, false);

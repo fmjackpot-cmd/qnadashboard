@@ -91,3 +91,15 @@ test('PDF starts at 140%, preserves manual zoom across navigation, and still sup
   await context.openQuestion(2, true, false);
   assert.equal(scale(), 1.4);
 });
+
+test('unresolved questions show a warning without rendering or broadcasting a PDF page', async () => {
+  const { context, elements, events } = viewer();
+  vm.runInContext(`
+    currentItems.push({ id: 3, title: 'Unresolved', locationBasis: 'unresolved', startPdfPage: null });
+    renderQuestionAnswerPage = async () => { throw new Error('An unresolved item has no page'); };
+  `, context);
+  await context.openQuestion(3);
+  assert.equal(elements.get('pdf-viewport').textContent, '본문 위치 확인 필요');
+  assert.equal(events.length, 0);
+  assert.equal(context.window.DashboardMeeting.getTarget().mode, 'toc');
+});

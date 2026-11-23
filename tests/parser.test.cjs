@@ -72,7 +72,7 @@ test('parses all 47 audit rows with multiple or missing question marks and origi
   const ctx = parser();
   const tocPages = require('./fixtures/audit-2026-toc.json');
   const starts = [4,7,10,12,14,17,19,20,22,25,27,29,30,32,34,39,41,50,51,52,54,55,57,58,60,62,65,66,67,71,74,76,83,85,87,88,91,92,93,102,103,106,107,109,111,116,118];
-  vm.runInContext('printedToPdfMap = Object.fromEntries(Array.from({length:120}, (_,i)=>[i+1,i+1])); pdfToPrintedMap = {...printedToPdfMap}', ctx);
+  vm.runInContext('pdfToPrintedMap = Object.fromEntries(Array.from({length:120}, (_,i)=>[i+1,i+1]))', ctx);
   const rows = ctx.parseQuestionsHeuristic(tocPages, ctx.analyzeDocumentStructure(tocPages));
   assert.equal(rows.length, 47);
   const pages = Array.from({ length: 120 }, (_, i) => tocPages[i] || { pageNum: i + 1, text: '본문 자료' });
@@ -106,7 +106,7 @@ test('recovers a leading printed footer when PDF coordinates are misplaced', asy
 
 test('honors printed page numbers when body text has no matching title', () => {
   const ctx = parser();
-  vm.runInContext('printedToPdfMap = {17:3}; pdfToPrintedMap = {2:16,3:17}', ctx);
+  vm.runInContext('pdfToPrintedMap = {2:16,3:17}', ctx);
   const pages = ['목차', '본문 일반 내용 '.repeat(8), '본문 상세 내용 '.repeat(8)].map(text => ({text}));
   const [row] = ctx.locateQuestionsByContent([{id:1, title:'학교 배치 계획', docPage:'17'}], {numPages:3}, pages, [1]);
   assert.deepEqual([row.startPdfPage, row.endPdfPage, row.docPage, row.pageCount], [3,3,'17',1]);
@@ -114,7 +114,7 @@ test('honors printed page numbers when body text has no matching title', () => {
 
 test('repairs repeated and stale TOC pages only for unique body headings', () => {
   const ctx = parser();
-  vm.runInContext('printedToPdfMap = {1:2,2:3,3:4,4:5}', ctx);
+  vm.runInContext('pdfToPrintedMap = {2:1,3:2,4:3,5:4}', ctx);
   const a = '학교 급식 지원 계획은?', b = '교실 증축 사업 현황은?';
   const pages = ['목차', '질의요지 '+a+' 답변내용 급식 현황', '급식 지원에 대한 계속 답변입니다.', '질의요지 '+b+' 답변내용 증축 계획', '추가 설명 자료'].map(text => ({text}));
   function starts(first, second) {
@@ -125,5 +125,44 @@ test('repairs repeated and stale TOC pages only for unique body headings', () =>
   assert.deepEqual(starts('2','4'), [2,4]);
   pages[1].text += ' 질의요지 '+b+' 답변내용';
   assert.deepEqual(starts('1','1'), [2,2]);
-  assert.deepEqual(starts('1','4'), [2,5]);
+  assert.deepEqual(starts('1','4'), [2,null]);
+});
+
+test('missing middle heading leaves only its position and the preceding end unknown', () => {
+  const ctx = parser();
+  const pages = ['목차', '질의요지 시설 현황 답변내용 누락된 제목은 답변에서만 언급됨',
+    '참고자료', '질의요지 예산 현황 답변내용 상세', '목차', '질의요지 결산 현황 답변내용 상세']
+    .map((text, i) => ({ text, pageNum: i + 1 }));
+  const items = ['시설 현황', '누락된 제목', '예산 현황', '결산 현황'].map(title => ({ title }));
+  const rows = ctx.locateQuestionsByContent(items, { numPages: pages.length }, pages, [1, 5]);
+  assert.deepEqual(Array.from(rows, row => [row.startPdfPage, row.endPdfPage]),
+    [[2,null], [null,null], [4,4], [6,6]]);
+  assert.equal(rows[1].locationBasis, 'unresolved');
+});
+
+test('repeated titles keep document order and two different starts may share a PDF page', () => {
+  const ctx = parser();
+  const pages = ['목차', '질의요지 동일 제목 답변내용 첫 답변',
+    '질의요지 동일 제목 답변내용 둘째 답변 질의요지 마지막 제목 답변내용 셋째 답변']
+    .map(text => ({ text }));
+  const items = ['동일 제목','동일 제목','마지막 제목'].map(title => ({ title }));
+  const rows = ctx.locateQuestionsByContent(items, { numPages: 3 }, pages, [1]);
+  assert.deepEqual(Array.from(rows, row => [row.startPdfPage, row.endPdfPage]), [[2,2],[3,3],[3,3]]);
+});
+
+test('a duplicated printed footer alone cannot identify a missing heading', () => {
+  const ctx = parser();
+  const pages = ['목차','본문','첨부'].map((text,i) => ({text, printedPage:i ? 1 : null}));
+  const [row] = ctx.locateQuestionsByContent([{title:'학교 계획',docPage:'1'}], {numPages:3}, pages, [1]);
+  assert.equal(row.tocPrintedPage, '1');
+  assert.equal(row.startPdfPage, null);
+});
+
+test('repeated TOC page numbers alone cannot put two missing headings on the same page', () => {
+  const ctx = parser();
+  const pages = [{ text: '목차' }, { text: '본문 자료', printedPage: 1 }];
+  const rows = ctx.locateQuestionsByContent([
+    { title: '학교 계획', docPage: '1' }, { title: '급식 계획', docPage: '1' }
+  ], { numPages: 2 }, pages, [1]);
+  assert.deepEqual(Array.from(rows, row => row.startPdfPage), [null, null]);
 });
