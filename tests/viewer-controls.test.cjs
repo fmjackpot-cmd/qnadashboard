@@ -95,7 +95,7 @@ test('mobile sidebar touch drag changes only the mobile width and ends on captur
   assert.equal(properties.get('--mobile-sidebar-width'), '85px');
 });
 
-test('TOC review displays only actionable reports and closes when cleared', () => {
+test('TOC review displays issues only for an active administrator', () => {
   const { context, elements } = viewer();
   const panel = { open: true };
   const summary = {};
@@ -108,14 +108,23 @@ test('TOC review displays only actionable reports and closes when cleared', () =
   context.document.createElement = () => ({});
   vm.runInContext("currentTocReview = { tocCount: 2, bodyCount: 1, issues: ['본문 제목 확인 필요'] };", context);
   context.renderTocReview();
+  assert.equal(panel.hidden, true);
+  let admin = true;
+  context.window.MeetingFiles = { isAdmin: () => admin };
+  context.window.DashboardMeeting.updateTocReview();
   assert.equal(panel.hidden, false);
   assert.equal(summary.textContent, '목차 점검 1건');
   assert.match(counts.textContent, /목차 2개.*본문 제목 1개/);
   assert.equal(issues.entries[0].textContent, '본문 제목 확인 필요');
+  panel.open = true;
+  admin = false;
+  context.window.DashboardMeeting.updateTocReview();
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.open, false);
+  admin = true;
   vm.runInContext('currentTocReview = null;', context);
   context.renderTocReview();
   assert.equal(panel.hidden, true);
-  assert.equal(panel.open, false);
 });
 
 test('PDF starts at 140%, preserves manual zoom across navigation, and still supports fit mode', async () => {

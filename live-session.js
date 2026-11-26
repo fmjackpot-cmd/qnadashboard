@@ -473,6 +473,7 @@
         status.dataset.state = kind;
         el('meeting-message-open').hidden = !session?.active || session.role !== 'admin';
         messageForm.hidden = !session?.active || session.role !== 'admin';
+        root.DashboardMeeting.updateTocReview?.();
         if (kind === 'closed') {
           const url = new URL(location.href);
           url.searchParams.delete('room');

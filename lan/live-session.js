@@ -491,6 +491,7 @@
         if (kind === 'closed') onClosed();
         el('meeting-message-open').hidden = !session?.active || session.role !== 'admin';
         messageForm.hidden = !session?.active || session.role !== 'admin';
+        root.DashboardMeeting.updateTocReview?.();
         if (kind === 'offline') {
           resetAttachment();
           messageText.value = ''; messageFeedback.textContent = '';

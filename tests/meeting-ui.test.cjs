@@ -27,6 +27,7 @@ for (const room of ['audit-2026', '2026 감사 회의']) test('meeting form auth
   let releaseClosedResponse;
   const storedMessages = [];
   const loaded = [];
+  const reviewRoles = [];
   const context = {
     document: doc, location, URL, AbortSignal,
     history: { replaceState: (_, __, url) => { location.href = String(url); } },
@@ -68,6 +69,7 @@ for (const room of ['audit-2026', '2026 감사 회의']) test('meeting form auth
       return { ok: true, json: async () => ({ state: sharedState, messages: storedMessages }) };
     }
   };
+  context.DashboardMeeting.updateTocReview = () => reviewRoles.push(context.MeetingFiles.isAdmin());
   context.window = context;
   vm.runInNewContext(fs.readFileSync('live-session.js', 'utf8'), context);
   listeners.DOMContentLoaded();
@@ -107,6 +109,7 @@ for (const room of ['audit-2026', '2026 감사 회의']) test('meeting form auth
   await elements.get('meeting-form').onsubmit({ preventDefault() {}, submitter: { id: 'meeting-admin' } });
   assert.equal(meetingError.textContent, '');
   assert.equal(elements.get('meeting-key').value, '');
+  assert.equal(reviewRoles.at(-1), true);
   elements.get('meeting-open').onclick();
   assert.equal(elements.get('meeting-heading').textContent, '회의 정보');
   assert.equal(elements.get('meeting-info-room').textContent, room);
@@ -133,6 +136,7 @@ for (const room of ['audit-2026', '2026 감사 회의']) test('meeting form auth
   assert.equal(new URL(copied).origin, 'https://dashboard.example');
   assert.ok(!copied.includes('key'));
   elements.get('meeting-leave').onclick();
+  assert.equal(reviewRoles.at(-1), false);
   assert.equal(elements.get('meeting-info').hidden, true);
   assert.equal(elements.get('meeting-open').dataset.state, 'offline');
   assert.ok(!location.href.includes('room='));

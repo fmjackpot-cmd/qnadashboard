@@ -32,6 +32,7 @@ function announceNavigation(mode, questionId = null) {
 }
 
 window.DashboardMeeting = {
+  updateTocReview: () => renderTocReview(),
   getDocument: () => ({ ...meetingDocument }),
   getFile: () => currentPdfBytes && meetingDocument.ready ? new File([currentPdfBytes], currentPdfFileName, { type: 'application/pdf' }) : null,
   getTarget: () => currentViewMode === 'question' && currentQuestion?.locationBasis !== 'unresolved'
@@ -1244,7 +1245,7 @@ async function parseUploadedPdf(pdfDoc, fileName) {
 function renderTocReview() {
   const panel = document.getElementById('toc-review');
   if (!panel) return;
-  const review = currentTocReview;
+  const review = window.MeetingFiles?.isAdmin?.() ? currentTocReview : null;
   panel.hidden = !review?.issues.length;
   if (panel.hidden) {
     panel.open = false;
