@@ -543,7 +543,10 @@ function reviewQuestionMatches(rows, starts, candidates, used, conflicts) {
     else if (row.locationBasis === 'number' && !candidates[index].some(start => used.get(start) === row)) {
       reason = '문항 번호로 연결했습니다. 본문 제목을 확인해 주세요';
     }
-    if (reason) issues.push(`목차 ${row.id}. ${row.title} — ${reason}`);
+    if (reason) {
+      const label = row.tocNumber ? `${row.category} ${row.tocNumber}` : row.id;
+      issues.push(`목차 ${label}. ${row.title} — ${reason}`);
+    }
   });
   for (const start of unmatchedHeadings) {
     if (!reportedHeadings.has(start)) {
@@ -683,7 +686,7 @@ function parseDottedToc(pageTexts, structure) {
       const number = Number(row[1]);
       if (number !== nextNumber && !(startsTeam && number === 1)) return [];
       items.push({
-        id: items.length + 1, team, category, officer: '', title: row[2].trim(),
+        id: items.length + 1, tocNumber: number, team, category, officer: '', title: row[2].trim(),
         docPage: row[3],
         tocPage: page.pageNum, settle: '', explain: '', attach: '', opinion: ''
       });
@@ -970,13 +973,15 @@ function receiptStartPage(item) {
 
 function getSidebarItems() {
   if (currentDocumentType !== 'receipt') return currentListOrder === 'number'
-    ? [...currentItems].sort((a, b) => Number(a.id) - Number(b.id)) : currentItems;
+    ? [...currentItems].sort((a, b) => sidebarButtonLabel(a) - sidebarButtonLabel(b) || Number(a.id) - Number(b.id))
+    : currentItems;
   return currentItems.filter(item => !currentDepartment || item.commonToAllDepartments || item.departments?.includes(currentDepartment))
     .sort((a, b) => receiptStartPage(a) - receiptStartPage(b) || a.startPdfPage - b.startPdfPage);
 }
 
 function sidebarButtonLabel(item) {
   if (currentDocumentType === 'receipt') return receiptStartPage(item);
+  if (item.tocNumber) return item.tocNumber;
   return currentListOrder === 'category' && item.categoryNumber ? item.categoryNumber : Number(item.id);
 }
 
@@ -1203,6 +1208,7 @@ async function parseUploadedPdf(pdfDoc, fileName) {
       return {
         [tocRowTitle]: item[tocRowTitle],
         id: validId,
+        tocNumber: item.tocNumber,
         categoryNumber: Number(item.categoryNumber) || null,
         team: (item.team || item.department || "").trim(),
         category: (item.category || item.team || "일반").trim(),
@@ -1346,7 +1352,8 @@ function renderQuestionList() {
         btn.innerText = sidebarButtonLabel(item);
         const officerStr = item.officer ? `\n담당: ${item.officer}` : '';
         const pageStr = item.locationBasis === 'unresolved' ? '위치 확인 필요' : item.docPage ? `문서 ${item.docPage}쪽` : `PDF ${item.startPdfPage}p`;
-        const tooltipStr = `[${grouped ? catName + ' ' : ''}문항 ${sidebarButtonLabel(item)}] ${pageStr} ${item.title}${officerStr}`;
+        const labelCategory = grouped ? catName : item.tocNumber ? item.category : '';
+        const tooltipStr = `[${labelCategory ? labelCategory + ' ' : ''}문항 ${sidebarButtonLabel(item)}] ${pageStr} ${item.title}${officerStr}`;
         btn.title = tooltipStr;
 
         btn.addEventListener('click', () => {
@@ -1533,11 +1540,11 @@ async function renderQuestionAnswerPage(pageNum, q, container) {
 
   const tag = document.createElement('div');
   tag.className = 'page-indicator-tag';
-  const qId = Number(q.id) || 1;
+  const qNumber = q.tocNumber || Number(q.id) || 1;
   const relPage = (pageNum - q.startPdfPage) + 1;
   const pageCount = q.pageCount || 1;
   const printedPageNum = pdfToPrintedMap[pageNum] || pageNum;
-  tag.innerText = q.endPdfPage === null ? `문항 ${qId} · PDF ${pageNum}쪽 · 끝 쪽 확인 필요` : `문항 ${qId} (${relPage}/${pageCount} 쪽) - 문서 ${printedPageNum}쪽 (PDF ${pageNum}p)`;
+  tag.innerText = q.endPdfPage === null ? `문항 ${qNumber} · PDF ${pageNum}쪽 · 끝 쪽 확인 필요` : `문항 ${qNumber} (${relPage}/${pageCount} 쪽) - 문서 ${printedPageNum}쪽 (PDF ${pageNum}p)`;
   card.appendChild(tag);
 
   const canvas = document.createElement('canvas');

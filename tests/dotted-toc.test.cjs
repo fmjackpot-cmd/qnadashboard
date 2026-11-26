@@ -71,11 +71,16 @@ test('preserves headings when teams restart dotted TOC numbers and a row has no 
   await ctx.parseUploadedPdf({ numPages: 2 }, 'budget.pdf');
   const items = Array.from(vm.runInContext('currentItems', ctx));
   assert.deepEqual(items.map(item => item.id), [1, 2, 3, 4, 5]);
+  assert.deepEqual(items.map(ctx.sidebarButtonLabel), [1, 2, 1, 1, 2]);
   assert.deepEqual(items.map(item => item.category), [
     '특수학급신증설', '적정규모학교', '조직관리팀', '적정규모학교육성기금', '적정규모학교육성기금'
   ]);
   assert.equal(items[1].title, '소규모학교 혁신 사업의 목적과 주요 내용은?');
   assert.equal(items[3].title, '교특회계전출금 편성 사유는?');
+  vm.runInContext("currentListOrder = 'number'", ctx);
+  const sorted = Array.from(ctx.getSidebarItems());
+  assert.deepEqual(sorted.map(ctx.sidebarButtonLabel), [1, 1, 1, 2, 2]);
+  assert.deepEqual(sorted.map(item => item.id), [1, 3, 4, 2, 5]);
   assert.equal(requests, 0);
 });
 
