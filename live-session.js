@@ -495,7 +495,6 @@
         button.dataset.state = kind;
         button.title = `${session?.active ? `회의 ${session.room} · ` : ''}${status.textContent} · 클릭하여 회의 설정`;
         button.ariaLabel = button.title;
-        el('meeting-leave').hidden = !session?.active;
         updateMeetingDialog();
         el('start-status').dataset.state = kind;
         el('start-status').textContent = kind === 'offline'
@@ -525,13 +524,16 @@
       history.replaceState(null, '', url);
     };
     const updateMeetingDialog = () => {
-      const connected = session.active, creating = entryMode === 'create';
+      const creating = entryMode === 'create';
+      const connected = session.active && !creating;
       el('meeting-heading').textContent = connected ? '회의 정보' : creating ? '회의 개설하기' : roleMode === 'admin' ? '관리자로 참여하기' : '회의 참여하기';
       el('meeting-intro').hidden = connected;
       el('meeting-info').hidden = !connected;
       form.hidden = connected;
       el('meeting-role-switch').hidden = connected || creating;
       el('meeting-sharing').hidden = !connected;
+      el('meeting-leave').hidden = !connected;
+      status.hidden = creating && status.dataset.state !== 'uploading';
       if (connected) {
         el('meeting-info-room').textContent = session.room;
         el('meeting-info-document').textContent = session.sharedDocument?.name || session.lastState?.document?.name || '자료 준비 중';
@@ -554,7 +556,7 @@
     };
     const openMeeting = (role, file = null, intent = role === 'admin' ? 'admin' : 'viewer') => {
       setRole(role, intent);
-      if (session.active && !file) { el('meeting-error').textContent = ''; if (!dialog.open) dialog.showModal(); return; }
+      if (session.active && intent !== 'create' && !file) { el('meeting-error').textContent = ''; if (!dialog.open) dialog.showModal(); return; }
       const type = root.DashboardMeeting.getDocument().documentType;
       if (type) {
         el('meeting-type-receipt').checked = type === 'receipt';
@@ -565,7 +567,7 @@
       el('meeting-pdf-hint').textContent = file ? `선택한 자료: ${file.name} · 관리자 인증 후 업로드합니다.`
         : '첫 관리자는 PDF를 선택하세요. 추가 관리자는 같은 회의 이름과 인증키를 입력하면 기존 자료로 접속합니다.';
       el('meeting-error').textContent = '';
-      el('meeting-room').value = session.room || new URL(location.href).searchParams.get('room') || (roleMode === 'admin' ? 'cbe' : '');
+      el('meeting-room').value = intent === 'create' ? '' : session.room || new URL(location.href).searchParams.get('room') || (roleMode === 'admin' ? 'cbe' : '');
       if (!dialog.open) dialog.showModal();
       el('meeting-room').focus?.();
     };
@@ -593,6 +595,7 @@
         const file = admin && creating ? el('meeting-pdf').files?.[0] || pendingStartFile : null;
         if (creating && !file) throw new Error('새 회의에 사용할 PDF를 선택해주세요.');
         await join(room, key, file, creating);
+        if (creating && session.active) setRole(session.role);
         el('meeting-pdf').value = '';
         pendingStartFile = null;
         meetingError.textContent = '';

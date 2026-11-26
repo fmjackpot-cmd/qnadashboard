@@ -140,6 +140,15 @@ test('browser listing supports anonymous entry, admin authentication, owner clos
   await el('meeting-list').children[0].children[1].onclick();
   assert.equal(el('meeting-dialog').open, false);
   assert.ok(calls.filter(call => call.url.includes('room=')).every(call => !call.options.headers?.Authorization));
+  el('start-admin').onclick();
+  assert.equal(el('meeting-heading').textContent, '회의 개설하기');
+  assert.equal(el('meeting-form').hidden, false);
+  assert.equal(el('meeting-info').hidden, true);
+  assert.equal(el('meeting-sharing').hidden, true);
+  assert.equal(el('meeting-leave').hidden, true);
+  assert.equal(el('meeting-status').hidden, true);
+  assert.equal(el('meeting-room').value, '');
+  el('meeting-close').onclick();
   el('meeting-open').onclick();
   assert.equal(el('meeting-heading').textContent, '회의 정보');
   assert.equal(el('meeting-info-role').textContent, '참여자');

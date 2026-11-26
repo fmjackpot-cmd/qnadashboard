@@ -501,7 +501,6 @@
         button.dataset.state = kind;
         button.title = `${session?.active ? `회의 ${session.room} · ` : ''}${status.textContent} · 클릭하여 회의 설정`;
         button.ariaLabel = button.title;
-        el('meeting-leave').hidden = !session?.active;
         updateMeetingDialog();
         el('start-status').dataset.state = kind;
         el('start-status').textContent = kind === 'offline'
@@ -532,14 +531,17 @@
       history.replaceState(null, '', url);
     };
     const updateMeetingDialog = () => {
-      const connected = session.active;
-      el('meeting-heading').textContent = connected ? '회의 정보' : entryMode === 'create' ? '회의 개설하기' : roleMode === 'admin' ? '관리자로 참여하기' : '회의 참여하기';
+      const creating = entryMode === 'create';
+      const connected = session.active && !creating;
+      el('meeting-heading').textContent = connected ? '회의 정보' : creating ? '회의 개설하기' : roleMode === 'admin' ? '관리자로 참여하기' : '회의 참여하기';
       el('meeting-intro').hidden = connected;
       el('meeting-info').hidden = !connected;
-      form.hidden = connected || (Boolean(directoryEndpoint) && entryMode !== 'create');
-      el('meeting-directory').hidden = connected || !directoryEndpoint || entryMode === 'create';
-      el('meeting-role-switch').hidden = connected || entryMode === 'create';
+      form.hidden = connected || (Boolean(directoryEndpoint) && !creating);
+      el('meeting-directory').hidden = connected || !directoryEndpoint || creating;
+      el('meeting-role-switch').hidden = connected || creating;
       el('meeting-sharing').hidden = !connected;
+      el('meeting-leave').hidden = !connected;
+      status.hidden = creating && status.dataset.state !== 'uploading';
       if (connected) {
         el('meeting-info-room').textContent = session.room;
         el('meeting-info-document').textContent = session.sharedDocument?.name || session.lastState?.document?.name || '자료 준비 중';
@@ -568,7 +570,7 @@
     };
     const openMeeting = (role, file = null, intent = role === 'admin' ? 'admin' : 'viewer') => {
       setRole(role, intent);
-      if (session.active && !file) {
+      if (session.active && intent !== 'create' && !file) {
         el('meeting-error').textContent = '';
         if (!dialog.open) dialog.showModal();
         return;
@@ -664,7 +666,7 @@
         el('upload-overlay').style.display = 'flex';
         const shell = el('dashboard-shell'); shell.dataset.starting = 'true'; shell.inert = true; shell.ariaHidden = 'true';
         if (composeDialog.open) composeDialog.close();
-        openMeeting('viewer');
+        if (entryMode !== 'create' || !dialog.open) openMeeting('viewer');
       };
       dialog.addEventListener('close', () => { listRevision++; });
     }
@@ -688,9 +690,11 @@
       const buttons = form.querySelectorAll('button[type="submit"]');
       buttons.forEach(button => { button.disabled = true; });
       try {
+        const creating = entryMode === 'create';
         const file = admin ? el('meeting-pdf').files?.[0] || pendingStartFile : null;
-        if (directoryEndpoint && entryMode === 'create' && !file) throw new Error('새 회의에 사용할 PDF를 선택해주세요.');
-        await join(room, key, file, Boolean(directoryEndpoint) && entryMode === 'create');
+        if (directoryEndpoint && creating && !file) throw new Error('새 회의에 사용할 PDF를 선택해주세요.');
+        await join(room, key, file, Boolean(directoryEndpoint) && creating);
+        if (creating && session.active) setRole(session.role);
         el('meeting-pdf').value = '';
         pendingStartFile = null;
         meetingError.textContent = '';
@@ -836,7 +840,10 @@
     setRole('viewer');
     session.onStatus('offline');
     const room = new URL(location.href).searchParams.get('room');
-    if (room) join(room, '').catch(error => { session.onStatus('error', error.message); if (directoryEndpoint) openMeeting('viewer'); });
+    if (room) join(room, '').catch(error => {
+      session.onStatus('error', error.message);
+      if (directoryEndpoint && (entryMode !== 'create' || !dialog.open)) openMeeting('viewer');
+    });
 
   });
 })(typeof window === 'undefined' ? globalThis : window);
