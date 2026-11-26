@@ -178,7 +178,7 @@ function setupApiKeyModal() {
         geminiApiKey = newKey;
         localStorage.setItem('GEMINI_API_KEY', newKey);
         updateKeyStatusUI(true, "브라우저 저장소에 등록 완료");
-        alert("Gemini API 키가 성공적으로 저장되었습니다.\n새 PDF 파일을 열면 AI 정밀 파싱이 적용됩니다.");
+        alert("Gemini API 키가 저장되었습니다.\n로컬에서 목차를 다 읽지 못한 경우 Gemini를 사용합니다.");
       } else {
         geminiApiKey = "";
         localStorage.removeItem('GEMINI_API_KEY');
@@ -526,7 +526,7 @@ function parseTableToc(pageTexts, structure) {
 
   // Table row regex:
   // [ID] [Title up to ? or ？] [Page number] [Optional category/remarks]
-  const rowPattern = /(?:^|\s)(\d{1,3})\s+([^?？\n\r]{3,250}[?？])\s+(\d{1,3})(?:\s+([\uAC00-\uD7AF\s\<\>]+?))?(?=\s+\d{1,3}\s+[^?？\n\r]{3,250}[?？]|\s+(?:자산|부채|수익|비용|법령|용어)\s+|\s*-\s*\d+\s*-|$)/g;
+  const rowPattern = /(?:^|\s)(\d{1,3})\s+([^?？\n\r]{3,250}[?？])\s+(\d{1,3})(?:\s+([\uAC00-\uD7AF\s\<\>]+?))?(?=\s+\d{1,3}\s+[^?？\n\r]{3,250}[?？]|\s+(?:자산|부채|수익|비용|법령|용어)\s+|\s*-\s*\d+\s*-|\s*$)/g;
 
   let m;
   let lastCategory = "재무결산 질의";
@@ -570,7 +570,7 @@ function parseTableToc(pageTexts, structure) {
   if (items.length >= 10) {
     const appendixText = combined.substring(lastRowEndIndex);
     const sectionRegex = /(자산|부채|수익|비용|법령|용어)\s+([^?？\d\r\n]+?)\s+(\d{1,3})(?=\s+(?:자산|부채|수익|비용|법령|용어)\s+|\s*$)/g;
-    let secId = items.length + 1;
+    let secId = Math.max(...items.map(item => item.id)) + 1;
     while ((m = sectionRegex.exec(appendixText)) !== null) {
       const secType = m[1];
       const secName = (m[1] + ' ' + m[2]).trim().replace(/\s+/g, ' ');
@@ -749,13 +749,13 @@ function parseExplicitQuestionLayout(pageTexts, structure) {
 }
 
 function parseQuestionsHeuristic(pageTexts, structure) {
-  const items = parseExplicitQuestionLayout(pageTexts, structure);
-  return items.length ? items : parseRemainingQuestionLayouts(pageTexts, structure);
+  return parseQuestionToc(pageTexts, structure).items;
 }
 
-function parseRemainingQuestionLayouts(pageTexts, structure) {
+function parseQuestionToc(pageTexts, structure) {
+  const explicitItems = parseExplicitQuestionLayout(pageTexts, structure);
+  if (explicitItems.length) return { items: explicitItems, missingIds: [] };
 
-  // 1. Check if TOC matches standard 4-column Table format (e.g. 재무결산 질의서)
   const targetPages = (structure.tocPages && structure.tocPages.length > 0)
     ? pageTexts.filter(p => structure.tocPages.includes(p.pageNum))
     : pageTexts;
@@ -768,11 +768,25 @@ function parseRemainingQuestionLayouts(pageTexts, structure) {
     const tableItems = parseTableToc(pageTexts, structure);
     if (tableItems.length >= 5) {
       console.log(`Table TOC parser successfully extracted ${tableItems.length} questions.`);
-      return tableItems;
+      const questionIds = tableItems.filter(item => !item.appendix).map(item => item.id);
+      const missingIds = [];
+      // Only infer gaps from a detected TOC with a single increasing sequence.
+      if (structure.tocPages.length && questionIds[0] === 1 && questionIds.every(
+        (id, i) => Number.isInteger(id) && (i === 0 || id > questionIds[i - 1])
+      )) {
+        const found = new Set(questionIds);
+        for (let id = 2; id < questionIds.at(-1); id++) {
+          if (!found.has(id)) missingIds.push(id);
+        }
+      }
+      return { items: tableItems, missingIds };
     }
   }
 
-  // 2. Fallback to General Format Parser (Line & Question Token based)
+  return { items: parseGeneralQuestionToc(targetPages, structure), missingIds: [] };
+}
+
+function parseGeneralQuestionToc(targetPages, structure) {
   const items = [];
   let currentCategory = "일반";
   let currentTeam = "";
@@ -953,14 +967,14 @@ function parseReceiptToc(pageTexts) {
 // 3. AI-BASED PARSER (Multi-Model Resilient Fallback)
 // ==========================================================================
 
-async function parseQuestionsWithGemini(pdfDoc, pageTexts, structure, loadingTitle, loadingDesc) {
+async function parseQuestionsWithGemini(pdfDoc, pageTexts, structure, loadingTitle, loadingDesc, missingIds) {
   const candidateModels = [
     "gemini-3.5-flash-lite",
     "gemini-3.5-flash",
     "gemini-flash-latest"
   ];
 
-  // Gather text from TOC pages or first 6 pages
+  // Use the detected TOC, or the opening pages if its location is unknown.
   const targetPageNums = structure.tocPages.length > 0
     ? structure.tocPages
     : [1, 2, 3, 4].filter(p => p <= pdfDoc.numPages);
@@ -969,6 +983,7 @@ async function parseQuestionsWithGemini(pdfDoc, pageTexts, structure, loadingTit
   for (const p of targetPageNums) {
     contextText += `\n--- [PDF Page ${p}] ---\n` + (pageTexts[p - 1]?.text || "");
   }
+  const sourceTitles = missingIds.length ? targetPageNums.map(p => titleKey(pageTexts[p - 1]?.text)) : [];
 
   const prompt = `당신은 공공기관/교육청 결산 및 행정감사 질의서 분석 전문가입니다.
 제공된 텍스트는 PDF 문서의 앞부분(목차 및 관련 페이지) 텍스트입니다.
@@ -986,6 +1001,7 @@ async function parseQuestionsWithGemini(pdfDoc, pageTexts, structure, loadingTit
    문서 목차에 '결산서 쪽수', '설명자료 쪽수' 등의 명시적인 연관 쪽수 헤더/컬럼이 없는 일반 감사 질의서(국정감사 등)의 경우, 없는 참조 쪽수를 억지로 유추하거나 생성하지 마세요.
    settle, explain, attach, opinion 필드는 목차에 해당 컬럼이 명시되어 있을 때만 추출하고, 없으면 반드시 빈 문자열 ""로 설정하세요.
 8. 오직 파싱 가능한 순수 JSON 배열만 반환하세요. 마크다운 코드블록은 제외하세요.
+${missingIds.length ? `9. 4열 목차의 빠진 항목만 추출하세요. 대상 번호는 ${missingIds.join(', ')}입니다. 1번 규칙 대신 목차의 '순' 열에 인쇄된 번호를 id로 그대로 쓰세요. 원문에서 확인할 수 있는 행만 반환하세요.` : ''}
 
 [반환 JSON 스키마 예시]:
 [
@@ -1030,9 +1046,14 @@ ${contextText}
         let rawReply = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
         rawReply = rawReply.replace(/```json/gi, '').replace(/```/g, '').trim();
         const parsed = JSON.parse(rawReply);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          console.log(`Gemini AI (${modelName}) successfully parsed ${parsed.length} questions.`);
-          return parsed;
+        if (Array.isArray(parsed)) {
+          const items = parsed.filter(item => {
+            if (typeof item?.title !== 'string' || !item.title.trim()) return false;
+            if (!missingIds.length) return true;
+            const key = titleKey(item.title);
+            return missingIds.includes(Number(item.id)) && key && sourceTitles.some(text => text.includes(key));
+          });
+          if (items.length) return items;
         }
       } else {
         console.warn(`Model ${modelName} returned status ${response.status}, trying next model...`);
@@ -1067,19 +1088,22 @@ async function parseUploadedPdf(pdfDoc, fileName) {
   const structure = analyzeDocumentStructure(pageTexts);
   tocPages = structure.tocPages;
 
-  // Use validated rows directly for this explicit layout, with or without an AI key.
-  let rawParsedItems = parseExplicitQuestionLayout(pageTexts, structure);
-
-  // 3. AI Parsing with Multi-Model Fallback (3.5-flash-lite -> 3.5-flash -> flash-latest)
-  if (geminiApiKey && rawParsedItems.length === 0) {
-    rawParsedItems = await parseQuestionsWithGemini(pdfDoc, pageTexts, structure, loadingTitle, loadingDesc);
-  }
-
-  // 4. Fallback to Heuristic Client-Side Parser if AI was not used or failed
-  if (!rawParsedItems || rawParsedItems.length === 0) {
-    if (loadingTitle) loadingTitle.innerText = "자체 스마트 파서로 문항 추출 중...";
-    rawParsedItems = parseRemainingQuestionLayouts(pageTexts, structure);
-    console.log(`Heuristic parser found ${rawParsedItems.length} questions.`);
+  const local = parseQuestionToc(pageTexts, structure);
+  let rawParsedItems = local.items;
+  if (geminiApiKey && (!rawParsedItems.length || local.missingIds.length)) {
+    const aiItems = await parseQuestionsWithGemini(pdfDoc, pageTexts, structure, loadingTitle, loadingDesc, local.missingIds);
+    if (!rawParsedItems.length) {
+      rawParsedItems = aiItems;
+      console.log(`Gemini recovered ${aiItems.length} TOC entries.`);
+    } else {
+      const recovered = new Map();
+      for (const item of aiItems) {
+        const id = Number(item.id);
+        if (!recovered.has(id)) recovered.set(id, { ...item, id });
+      }
+      rawParsedItems = [...rawParsedItems, ...recovered.values()].sort((a, b) => a.id - b.id);
+      console.log(`Gemini recovered ${recovered.size} of ${local.missingIds.length} missing TOC entries.`);
+    }
   }
 
   // 5. Ultimate Fallback (If no questions could be parsed from TOC or body)
@@ -1852,41 +1876,9 @@ document.addEventListener('DOMContentLoaded', () => {
   setupApiKeyModal();
   setupSidebarTabs();
 
-  // 2. Setup Sidebar Resizer
-  const sidebar = document.getElementById('sidebar');
-  const resizer = document.getElementById('sidebar-resizer');
-  if (sidebar && resizer) {
-    let isResizing = false;
-    let startX = 0;
-    let startWidth = 0;
-
-    resizer.addEventListener('mousedown', (e) => {
-      isResizing = true;
-      startX = e.clientX;
-      startWidth = sidebar.getBoundingClientRect().width;
-      document.body.style.cursor = 'col-resize';
-      document.body.style.userSelect = 'none';
-    });
-
-    window.addEventListener('mousemove', (e) => {
-      if (!isResizing) return;
-      const newWidth = Math.max(160, Math.min(500, startWidth + (e.clientX - startX)));
-      sidebar.style.width = newWidth + 'px';
-    });
-
-    window.addEventListener('mouseup', () => {
-      if (isResizing) {
-        isResizing = false;
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-        if (currentViewMode === 'toc') {
-          openTocView(true, false);
-        } else {
-          renderCurrentView(true);
-        }
-      }
-    });
-  }
+  // 2. Setup Sidebar Resizers
+  setupSidebarResizer(document.getElementById('sidebar-resizer'));
+  setupSidebarResizer(document.getElementById('mobile-sidebar-resizer'), true);
 
   // 3. Zoom Controls
   const btnZoomIn = document.getElementById('btn-zoom-in');
@@ -2104,6 +2096,39 @@ async function loadSharedPdf(descriptor) {
   } finally {
     if (overlay) overlay.style.display = 'none';
   }
+}
+
+function setupSidebarResizer(handle, mobile = false) {
+  const sidebar = document.getElementById('sidebar');
+  if (!sidebar || !handle) return;
+  let drag = null;
+
+  handle.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || drag) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add('dragging');
+    drag = { id: event.pointerId, x: event.clientX, width: sidebar.getBoundingClientRect().width };
+  });
+
+  handle.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    const width = drag.width + event.clientX - drag.x;
+    if (mobile) {
+      sidebar.style.setProperty('--mobile-sidebar-width', `${width}px`);
+    } else {
+      sidebar.style.width = `${Math.max(160, Math.min(500, width))}px`;
+    }
+  });
+
+  handle.addEventListener('lostpointercapture', event => {
+    if (drag?.id !== event.pointerId) return;
+    drag = null;
+    handle.classList.remove('dragging');
+    if (mobile) return;
+    if (currentViewMode === 'toc') openTocView(true, false);
+    else renderCurrentView(true);
+  });
 }
 
 // Mobile Sidebar Drawer Functions

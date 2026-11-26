@@ -70,6 +70,31 @@ test('desktop sidebar can hide and reopen; mobile drawer and accessibility follo
   assert.equal(button.attributes['aria-expanded'], 'true');
 });
 
+test('mobile sidebar touch drag changes only the mobile width and ends on capture loss', () => {
+  const { context, elements } = viewer();
+  const sidebar = elements.get('sidebar');
+  const properties = new Map();
+  sidebar.style = { setProperty: (name, value) => properties.set(name, value) };
+  sidebar.getBoundingClientRect = () => ({ width: 320 });
+  const listeners = {};
+  let captured;
+  const handle = {
+    addEventListener: (name, listener) => { listeners[name] = listener; },
+    setPointerCapture: id => { captured = id; },
+    classList: sidebar.classList
+  };
+
+  context.setupSidebarResizer(handle, true);
+  listeners.pointerdown({ pointerId: 1, button: 0, clientX: 330, preventDefault() {} });
+  assert.equal(captured, 1);
+  listeners.pointermove({ pointerId: 1, clientX: 95 });
+  assert.equal(properties.get('--mobile-sidebar-width'), '85px');
+  assert.equal(sidebar.style.width, undefined);
+  listeners.lostpointercapture({ pointerId: 1 });
+  listeners.pointermove({ pointerId: 1, clientX: 200 });
+  assert.equal(properties.get('--mobile-sidebar-width'), '85px');
+});
+
 test('PDF starts at 140%, preserves manual zoom across navigation, and still supports fit mode', async () => {
   const { context, elements, events } = viewer();
   const scale = () => vm.runInContext('currentScale', context);

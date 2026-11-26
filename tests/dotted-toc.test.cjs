@@ -68,14 +68,15 @@ test('leaves existing table layouts and incomplete leader rows to existing parse
   }
 });
 
-test('tries Gemini before the four-column fallback and preserves its minimum row count', async () => {
-  for (const [key, success, count, expected] of [
-    ['key', true, 5, 'AI'], ['key', false, 5, '표'], ['', false, 5, '표'], ['', false, 4, '1쪽 내용']
+test('tries four-column TOCs before Gemini and preserves the minimum row count', async () => {
+  for (const [key, success, count, expected, expectedRequests] of [
+    ['key', true, 5, '표', 0], ['key', true, 4, 'AI', 1], ['key', false, 4, '1쪽 내용', 3],
+    ['', false, 5, '표', 0], ['', false, 4, '1쪽 내용', 0]
   ]) {
     const ctx = parser();
     vm.runInContext('geminiApiKey = ' + JSON.stringify(key), ctx);
     ctx.extractAllPagesText = async () => [{pageNum:1, text:'순 질의 목록 페이지'}];
-    ctx.parseTableToc = () => Array.from({length:count}, () => ({title:'표'}));
+    ctx.parseTableToc = () => Array.from({length:count}, (_, i) => ({id:i + 1, title:'표'}));
     let requests = 0;
     ctx.fetch = async () => {
       requests++;
@@ -83,8 +84,48 @@ test('tries Gemini before the four-column fallback and preserves its minimum row
     };
     await ctx.parseUploadedPdf({numPages:1}, 'table.pdf');
     assert.equal(vm.runInContext('currentItems[0].title', ctx), expected);
-    assert.equal(requests, key ? (success ? 1 : 3) : 0);
+    assert.equal(requests, expectedRequests);
   }
+});
+
+test('asks Gemini only for the numbered gap in a four-column TOC and keeps local rows', async () => {
+  const ctx = parser();
+  vm.runInContext('geminiApiKey = "key"', ctx);
+  ctx.extractAllPagesText = async () => [
+    {pageNum:1, text:'순 질의 목록 페이지 비고 1 첫 질문은? 1 2 두 번째 질문은? 2 3 빠진 항목은? — 4 네 번째 질문은? 4 5 다섯째 질문은? 5 6 마지막 질문은? 6'},
+    {pageNum:2, text:'본문 자료'}
+  ];
+  const prompts = [];
+  ctx.fetch = async (url, options) => {
+    prompts.push(JSON.parse(options.body).contents[0].parts[0].text);
+    const text = JSON.stringify([
+      {id:2, title:'바뀐 제목'}, {id:3, title:'원문에 없는 제목'}, {id:3, title:'빠진 항목은?'}
+    ]);
+    return {ok:true, json:async () => ({candidates:[{content:{parts:[{text}]}}]})};
+  };
+  await ctx.parseUploadedPdf({numPages:2}, 'partial-table.pdf');
+  const rows = Array.from(vm.runInContext('currentItems', ctx));
+  assert.deepEqual(rows.map(row => row.id), [1, 2, 3, 4, 5, 6]);
+  assert.equal(rows[1].title, '두 번째 질문은?');
+  assert.equal(rows[2].title, '빠진 항목은?');
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /대상 번호는 3입니다/);
+  assert.doesNotMatch(prompts[0], /본문 자료/);
+});
+
+test('keeps a general TOC parsed locally even if a body title is missing', async () => {
+  const ctx = parser();
+  vm.runInContext('geminiApiKey = "key"', ctx);
+  ctx.extractAllPagesText = async () => [
+    {pageNum:1, text:'목차\n학교 증축 계획은?\n통학 노선 계획은?'},
+    {pageNum:2, text:'【1】 학교 증축 계획은? 【답변】'}
+  ];
+  let requests = 0;
+  ctx.fetch = async () => { requests++; throw new Error('Unexpected Gemini request'); };
+  await ctx.parseUploadedPdf({numPages:2}, 'general.pdf');
+  const rows = Array.from(vm.runInContext('currentItems', ctx));
+  assert.deepEqual(rows.map(row => row.title), ['학교 증축 계획은?', '통학 노선 계획은?']);
+  assert.equal(requests, 0);
 });
 
 test('invalid grouped layout propagates to the upload loader and keeps the document unready', async () => {

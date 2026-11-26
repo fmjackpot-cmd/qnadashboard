@@ -70,6 +70,7 @@
       <div class="q-list" id="q-list">
         <!-- Questions injected via app.js -->
       </div>
+      <div class="resizer mobile-sidebar-resizer" id="mobile-sidebar-resizer" title="좌우로 드래그하여 목록 너비를 조절하세요"></div>
     </aside>
 
     <!-- Resizer Bar (Draggable Bar between Sidebar and Viewer) -->
@@ -202,7 +203,7 @@
       <div class="ai-spinner">
         <i class="fa-solid fa-robot"></i>
       </div>
-      <h3 id="ai-loading-title">Gemini AI가 목차를 분석하는 중...</h3>
+      <h3 id="ai-loading-title">PDF 목차를 분석하는 중...</h3>
       <p id="ai-loading-desc">다양한 부서 서식의 목차에서 질의 문항과 관련 쪽수를 자동으로 추출하고 있습니다.</p>
       <div class="ai-loading-progress">
         <div class="ai-progress-bar"></div>
@@ -219,7 +220,7 @@
       </div>
       <div class="modal-body">
         <p class="modal-desc">
-          새로운 부서의 결산 질의서 PDF를 정규식 없이 AI로 자동 분석하기 위해 <strong>Gemini API Key</strong>가 필요합니다.
+          로컬에서 읽지 못한 목차 항목을 Gemini로 보완하려면 <strong>Gemini API Key</strong>를 등록하세요.
           키는 <code>.env</code> 파일에 넣거나 아래에 직접 입력할 수 있습니다.
         </p>
         <div class="form-group">
