@@ -151,6 +151,22 @@ aside.sidebar.collapsed {
 aside.sidebar.collapsed + .resizer { display: none; }
 }
 
+.toc-review {
+  flex-shrink: 0;
+  max-height: 35dvh;
+  overflow: auto;
+  padding: 6px 8px;
+  border-bottom: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.toc-review summary { cursor: pointer; font-weight: 700; }
+.toc-review p { margin: 8px 0 4px; }
+.toc-review ul { margin: 0; padding-inline-start: 1.2em; }
+.toc-review li + li { margin-top: 4px; }
+
 /* Question List Container (Fluid Zero-Scroll Layout with 0.3 Button-Height Gap) */
 .q-list {
   flex: 1;

@@ -95,6 +95,29 @@ test('mobile sidebar touch drag changes only the mobile width and ends on captur
   assert.equal(properties.get('--mobile-sidebar-width'), '85px');
 });
 
+test('TOC review displays only actionable reports and closes when cleared', () => {
+  const { context, elements } = viewer();
+  const panel = { open: true };
+  const summary = {};
+  const counts = {};
+  const issues = { replaceChildren(...entries) { this.entries = entries; } };
+  elements.set('toc-review', panel);
+  elements.set('toc-review-summary', summary);
+  elements.set('toc-review-counts', counts);
+  elements.set('toc-review-issues', issues);
+  context.document.createElement = () => ({});
+  vm.runInContext("currentTocReview = { tocCount: 2, bodyCount: 1, issues: ['본문 제목 확인 필요'] };", context);
+  context.renderTocReview();
+  assert.equal(panel.hidden, false);
+  assert.equal(summary.textContent, '목차 점검 1건');
+  assert.match(counts.textContent, /목차 2개.*본문 제목 1개/);
+  assert.equal(issues.entries[0].textContent, '본문 제목 확인 필요');
+  vm.runInContext('currentTocReview = null;', context);
+  context.renderTocReview();
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.open, false);
+});
+
 test('PDF starts at 140%, preserves manual zoom across navigation, and still supports fit mode', async () => {
   const { context, elements, events } = viewer();
   const scale = () => vm.runInContext('currentScale', context);

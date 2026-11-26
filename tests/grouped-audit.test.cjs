@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 function locate(ctx,pages,structure) {
-  return ctx.locateQuestionsByContent(ctx.parseGroupedAuditToc(pages,structure),{numPages:pages.length},pages,structure.tocPages);
+  return ctx.locateQuestionsByContent(ctx.parseGroupedAuditToc(pages,structure),{numPages:pages.length},pages,structure.tocPages).rows;
 }
 
 function fixture() {

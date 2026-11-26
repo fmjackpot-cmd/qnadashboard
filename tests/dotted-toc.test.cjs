@@ -11,7 +11,7 @@ function parser() {
     fetch: () => { throw new Error('Dotted TOCs must not call AI'); } };
   vm.createContext(ctx);
   const source = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
-  vm.runInContext(source.slice(0, source.indexOf('// 4. SIDEBAR RENDERING')), ctx);
+  vm.runInContext(source.slice(0, source.indexOf('function renderQuestionList')), ctx);
   return ctx;
 }
 
@@ -173,4 +173,5 @@ test('numbered contents with empty page cells display only their own question ti
   await ctx.parseUploadedPdf({numPages:2}, 'numbered.pdf');
   assert.deepEqual(Array.from(vm.runInContext('currentItems', ctx), row => row.title),
     ['2024년 집행 현황은?', '두 번째 사업의 규모는?', '다음 사업의 계획은?']);
+  assert.match(vm.runInContext('currentTocReview.issues[0]', ctx), /원본의 분류와 문항 순번/);
 });

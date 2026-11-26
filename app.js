@@ -5,6 +5,7 @@ if (window.pdfjsLib) {
 
 // Application State
 let currentItems = [];
+let currentTocReview = null;
 let currentPdfDoc = null;
 let currentPdfBytes = null;
 let currentPdfFileName = "";
@@ -309,7 +310,7 @@ function analyzeDocumentStructure(pageTexts) {
 
     // Page is considered TOC if it has TOC title OR has >= 3 questions in a single page
     const isAnswerPage = /【\s*답\s*변\s*】|답\s*변\s*내\s*용/.test(text);
-    const leaderRows = /\d+[.)]\s+.{2,250}?(?:[·.]{3,}|…+)\s*\d+/.test(text);
+    const leaderRows = hasDottedTocRows(text);
     const tocHeader = /^\s*(?:[-–—]\s*\d+\s*[-–—]\s*)?(?:목\s*차|차\s*례)(?:\s|$)/.test(text);
     const followsToc = detectedTocPages.at(-1) === pageObj.pageNum - 1;
     if (isGroupedAuditToc(text) || (!isAnswerPage && (tocHeader || leaderRows ||
@@ -322,6 +323,10 @@ function analyzeDocumentStructure(pageTexts) {
     hasCover,
     tocPages: detectedTocPages
   };
+}
+
+function hasDottedTocRows(text) {
+  return /\d+[.)]\s+.{2,250}?(?:[·.]{3,}|…+)\s*\d+/.test(text);
 }
 
 function titleKey(text) {
@@ -337,8 +342,9 @@ function indexBodyStarts(pages, excluded) {
     const pattern = /(?:질\s*의\s*요\s*지|(?:^|\s)질의\s+|[【\[]\s*(\d+)\s*[】\]])\s*([^【】]{1,400}?)\s*(?:【\s*답\s*변\s*】|답\s*변\s*내\s*용|\s답변(?=\s))/g;
     const matches = [...text.matchAll(pattern)];
     for (const match of matches) {
-      starts.push({ pageNum, number: Number(match[1]) || null, marked: true,
-        key: titleKey(match[2].split('<')[0]), context: titleKey(match[0]) });
+      const title = match[2].split('<')[0].replace(/\s+/g, ' ').trim();
+      starts.push({ pageNum, number: Number(match[1]) || null, marked: true, title,
+        key: titleKey(title), context: titleKey(match[0]) });
     }
     if (!matches.length && text.trim()) starts.push({ pageNum, key: titleKey(text.slice(0, 320)) });
   });
@@ -441,12 +447,13 @@ function locateQuestionsByContent(items, pdfDoc, pageTexts, detectedTocPages = [
       start.key === key || (start.key.length >= 6 && key.endsWith(start.key)) :
       key.length >= 5 && start.key.startsWith(key)));
   });
-  const claims = new Map(), used = new Set();
+  const claims = new Map(), used = new Map();
+  numbered?.forEach((start, i) => used.set(start, rows[i]));
   for (const list of candidates) for (const start of list) claims.set(start, (claims.get(start) || 0) + 1);
   const assign = (i, start) => {
     rows[i].startPdfPage = start.pageNum;
     rows[i].locationBasis = 'heading';
-    used.add(start);
+    used.set(start, rows[i]);
   };
   candidates.forEach((list, i) => {
     if (!rows[i].startPdfPage && list.length === 1 && claims.get(list[0]) === 1) assign(i, list[0]);
@@ -485,7 +492,7 @@ function locateQuestionsByContent(items, pdfDoc, pageTexts, detectedTocPages = [
     if (hits.length === 1 && (headingOnPage || (!repeatedHint && !candidates[i].length))) {
       row.startPdfPage = hits[0];
       row.locationBasis = 'printed';
-      if (headingOnPage) used.add(headingOnPage);
+      if (headingOnPage) used.set(headingOnPage, row);
     }
   });
   rows.forEach((row, i) => {
@@ -499,7 +506,50 @@ function locateQuestionsByContent(items, pdfDoc, pageTexts, detectedTocPages = [
     }
   });
   assignQuestionPageRanges(rows, pdfDoc, labels, excluded, receipt);
-  return rows;
+  const review = receipt ? null : reviewQuestionMatches(rows, starts, candidates, used, conflicts);
+  return { rows, review };
+}
+
+function reviewQuestionMatches(rows, starts, candidates, used, conflicts) {
+  const tocRows = rows.filter(row => !row.appendix && !row.pageOnly);
+  const bodyHeadings = starts.filter(start => start.marked && start.key);
+  const matchedRows = new Set();
+  for (const [start, row] of used) {
+    if (row.startPdfPage === start.pageNum) matchedRows.add(row);
+  }
+  const unmatchedHeadings = bodyHeadings.filter(start => {
+    const row = used.get(start);
+    return row?.startPdfPage !== start.pageNum || row.appendix || row.pageOnly;
+  });
+  const reportedHeadings = new Set();
+  const issues = [];
+  if (!tocRows.length) issues.push('목차에서 질의 제목을 추출하지 못했습니다.');
+  rows.forEach((row, index) => {
+    if (row.appendix || row.pageOnly) return;
+    let reason;
+    if (conflicts.has(row)) reason = '목차와 본문의 순서가 다릅니다';
+    else if (!row.startPdfPage) reason = candidates[index].length > 1
+      ? '일치하는 본문 제목 후보가 여러 개입니다' : '대응하는 본문 위치를 확정하지 못했습니다';
+    else if (!matchedRows.has(row)) {
+      reason = '인쇄 쪽수로 연결했습니다. 본문 제목을 확인해 주세요';
+      const headingsOnPage = unmatchedHeadings.filter(start => start.pageNum === row.startPdfPage);
+      if (headingsOnPage.length === 1 && tocRows.filter(item => item.startPdfPage === row.startPdfPage).length === 1) {
+        const [heading] = headingsOnPage;
+        reportedHeadings.add(heading);
+        reason = `인쇄 쪽수로 연결했습니다. PDF ${heading.pageNum}쪽 본문 제목: ${heading.title}`;
+      }
+    }
+    else if (row.locationBasis === 'number' && !candidates[index].some(start => used.get(start) === row)) {
+      reason = '문항 번호로 연결했습니다. 본문 제목을 확인해 주세요';
+    }
+    if (reason) issues.push(`목차 ${row.id}. ${row.title} — ${reason}`);
+  });
+  for (const start of unmatchedHeadings) {
+    if (!reportedHeadings.has(start)) {
+      issues.push(`PDF ${start.pageNum}쪽: ${start.title} — 연결된 목차 항목을 확인해 주세요`);
+    }
+  }
+  return { tocCount: tocRows.length, bodyCount: bodyHeadings.length, issues };
 }
 
 // High-Precision Table-format TOC Parser (e.g. Financial Statements, 4-column tables: [순번 | 질의 목록 | 페이지 | 비고])
@@ -796,7 +846,7 @@ function parseQuestionToc(pageTexts, structure) {
     }
   }
 
-  return { items: parseGeneralQuestionToc(targetPages, structure), missingIds: [] };
+  return { items: parseGeneralQuestionToc(targetPages, structure), missingIds: [], usedGeneral: true };
 }
 
 function parseGeneralQuestionToc(targetPages, structure) {
@@ -967,7 +1017,7 @@ function parseReceiptToc(pageTexts) {
   const declared = pageTexts.reduce((sum, page) => sum + [...page.text.replace(/\s/g, '').matchAll(/(?:공통요구자료|소관요구자료)\((\d+)건\)/g)].reduce((n, match) => n + Number(match[1]), 0), 0);
   if (declared && rows.length !== declared) throw new Error(`목차에 기재된 ${declared}건 중 ${rows.length}건만 읽었습니다. 원본 양식을 확인해주세요.`);
   rows.sort((a, b) => a.id - b.id);
-  const located = locateQuestionsByContent(rows, { numPages: pageTexts.at(-1).pageNum }, pageTexts, detectedToc, true);
+  const { rows: located } = locateQuestionsByContent(rows, { numPages: pageTexts.at(-1).pageNum }, pageTexts, detectedToc, true);
   const missing = located.find(row => !row.startPdfPage);
   if (missing) throw new Error(`목차 ${missing.id}번의 본문 ${missing.tocPrintedPage}쪽을 찾지 못했습니다.`);
   if (new Set(rows.map(r => r.id)).size !== rows.length || located.some((row, i) => i && row.startPdfPage <= located[i - 1].startPdfPage)) {
@@ -1088,6 +1138,7 @@ async function parseUploadedPdf(pdfDoc, fileName) {
   if (loadingDesc) loadingDesc.innerText = "문서의 표지, 목차, 질문 목록 및 본문 쪽수를 정밀 스캔하고 있습니다.";
 
   // 1. Fast Full Text Extraction
+  currentTocReview = null;
   const pageTexts = await extractAllPagesText(pdfDoc);
   if (currentDocumentType === 'receipt') {
     const parsed = parseReceiptToc(pageTexts);
@@ -1170,9 +1221,13 @@ async function parseUploadedPdf(pdfDoc, fileName) {
   if (loadingTitle) loadingTitle.innerText = "실제 PDF 본문 페이지 위치 매핑 중...";
   if (loadingDesc) loadingDesc.innerText = "각 문항의 실제 시작 및 끝 페이지를 정밀 매칭하고 있습니다.";
 
-  const finalItems = locateQuestionsByContent(rawParsedItems, pdfDoc, pageTexts, structure.tocPages);
-  
-  currentItems = finalItems;
+  const { rows, review } = locateQuestionsByContent(rawParsedItems, pdfDoc, pageTexts, structure.tocPages);
+  if (local.usedGeneral && local.items.length && pageTexts.some(page => structure.tocPages.includes(page.pageNum) &&
+    /[◈□]/.test(page.text) && hasDottedTocRows(page.text))) {
+    review.issues.unshift('점선 목차를 일반 방식으로 읽었습니다. 원본의 분류와 문항 순번을 확인해 주세요.');
+  }
+  currentTocReview = review;
+  currentItems = rows;
   if (structure.tocPages.length > 0) {
     tocPages = structure.tocPages;
   } else {
@@ -1186,10 +1241,31 @@ async function parseUploadedPdf(pdfDoc, fileName) {
 // 4. SIDEBAR RENDERING (Grid Mode & Title List Mode)
 // ==========================================================================
 
+function renderTocReview() {
+  const panel = document.getElementById('toc-review');
+  if (!panel) return;
+  const review = currentTocReview;
+  panel.hidden = !review?.issues.length;
+  if (panel.hidden) {
+    panel.open = false;
+    return;
+  }
+  document.getElementById('toc-review-summary').textContent = `목차 점검 ${review.issues.length}건`;
+  document.getElementById('toc-review-counts').textContent =
+    `목차 ${review.tocCount}개 · 표시가 있는 본문 제목 ${review.bodyCount}개`;
+  const list = document.getElementById('toc-review-issues');
+  list.replaceChildren(...review.issues.map(issue => {
+    const entry = document.createElement('li');
+    entry.textContent = issue;
+    return entry;
+  }));
+}
+
 function renderQuestionList() {
   const listEl = document.getElementById('q-list');
   const sidebar = document.getElementById('sidebar');
   if (!listEl) return;
+  renderTocReview();
   syncSidebarControls();
   listEl.innerHTML = '';
 
@@ -1732,6 +1808,8 @@ async function loadPdfBufferNow(buffer, fileName, hosted = false, documentType =
 
   // Reset items to ensure fresh parse for uploaded file
   currentItems = [];
+  currentTocReview = null;
+  renderTocReview();
   selectedQuestionId = null;
   currentQuestion = null;
 
