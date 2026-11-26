@@ -601,30 +601,43 @@ function parseDottedToc(pageTexts, structure) {
   const items = [];
   let team = '';
   let category = '';
+  let nextNumber = 1;
+  let startsTeam = false;
   for (const page of pageTexts.filter(p => (structure.tocPages || []).includes(p.pageNum))) {
     const text = (page.text || '').replace(/\u0000/g, '');
-    if (!/(?:[·.]{3,}|…+)\s*\d+/.test(text)) continue;
-    let rest = text.replace(/^\s*(?:목\s*차|차\s*례)\s*/, '')
+    if (!/(?:[·.]{3,}|…+)\s*\d+/.test(text) && !team) continue;
+    let rest = text.replace(/^\s*[-—–]\s*\d+\s*[-—–]\s*/, '')
+      .replace(/^\s*(?:목\s*차|차\s*례)\s*/, '')
       .replace(/[-—–]\s*\d+\s*[-—–]\s*$/, '').trim();
+    // The detector can also select pages with many question marks.
+    if (!/^(?:[◈□]|\d{1,3}\.\s)/.test(rest)) continue;
     while (rest) {
       const heading = /^(◈|□)\s*([^◈□]+?)(?=\s+\d{1,3}\.\s|\s*[◈□]|$)/.exec(rest);
       if (heading) {
         if (heading[1] === '◈') {
           team = heading[2].trim();
           category = team;
+          startsTeam = true;
         } else {
           category = heading[2].trim();
         }
         rest = rest.slice(heading[0].length).trim();
         continue;
       }
-      const row = /^(\d{1,3})\.\s+([^◈□]+?)\s*(?:[·.]{3,}|…+)\s*(\d{1,4})(?=\s|$)/.exec(rest);
-      if (!row || !team || Number(row[1]) !== items.length + 1 || Number(row[3]) < 1) return [];
+      // Some rows have a printed page number directly after the question mark.
+      // Read those first so a leader on the next row cannot absorb them.
+      const row = /^(\d{1,3})\.\s+([^?？◈□]+[?？])\s+(\d{1,4})(?=\s+(?:\d{1,3}\.\s|[◈□])|$)/.exec(rest) ||
+        /^(\d{1,3})\.\s+([^◈□]+?)\s*(?:[·.]{3,}|…+)\s*(\d{1,4})(?=\s|$)/.exec(rest);
+      if (!row || !team || Number(row[3]) < 1) return [];
+      const number = Number(row[1]);
+      if (number !== nextNumber && !(startsTeam && number === 1)) return [];
       items.push({
-        id: Number(row[1]), team, category, officer: '', title: row[2].trim(),
+        id: items.length + 1, team, category, officer: '', title: row[2].trim(),
         docPage: row[3],
         tocPage: page.pageNum, settle: '', explain: '', attach: '', opinion: ''
       });
+      nextNumber = number + 1;
+      startsTeam = false;
       rest = rest.slice(row[0].length).trim();
     }
   }

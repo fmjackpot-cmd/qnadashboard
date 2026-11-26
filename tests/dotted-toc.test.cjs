@@ -56,6 +56,29 @@ test('carries headings over TOC pages and accepts titles without question marks'
   assert.deepEqual(Array.from(rows, r => r.docPage), ['1', '3', '5']);
 });
 
+test('preserves headings when teams restart dotted TOC numbers and a row has no leader', async () => {
+  const ctx = parser();
+  vm.runInContext('geminiApiKey = "key"', ctx);
+  ctx.extractAllPagesText = async () => [
+    { pageNum: 1, text: '목차 ◈ 학생배치팀 □ 특수학급신증설 1. 증설 지원 사유는? ··· 1 □ 적정규모학교 2. 소규모학교 혁신 사업의 목적과 주요 내용은? ··· 3' },
+    { pageNum: 2, text: '◈ 조직관리팀 1. 조직개편 예산 편성 사유는? ··· 5 ◈ 적정규모학교육성기금 1. 교특회계전출금 편성 사유는? 7 2. 기금 운용 계획은? ··· 8' }
+  ];
+  const input = await ctx.extractAllPagesText();
+  const rows = ctx.parseDottedToc(input, ctx.analyzeDocumentStructure(input));
+  assert.deepEqual(Array.from(rows, row => row.docPage), ['1', '3', '5', '7', '8']);
+  let requests = 0;
+  ctx.fetch = async () => { requests++; throw new Error('Unexpected Gemini request'); };
+  await ctx.parseUploadedPdf({ numPages: 2 }, 'budget.pdf');
+  const items = Array.from(vm.runInContext('currentItems', ctx));
+  assert.deepEqual(items.map(item => item.id), [1, 2, 3, 4, 5]);
+  assert.deepEqual(items.map(item => item.category), [
+    '특수학급신증설', '적정규모학교', '조직관리팀', '적정규모학교육성기금', '적정규모학교육성기금'
+  ]);
+  assert.equal(items[1].title, '소규모학교 혁신 사업의 목적과 주요 내용은?');
+  assert.equal(items[3].title, '교특회계전출금 편성 사유는?');
+  assert.equal(requests, 0);
+});
+
 test('leaves existing table layouts and incomplete leader rows to existing parsers', () => {
   const ctx = parser();
   for (const text of [
