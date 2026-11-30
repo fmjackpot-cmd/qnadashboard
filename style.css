@@ -563,6 +563,20 @@ main.viewer-container {
   position: relative;
 }
 
+.pdf-viewport.two-page:has(> .pdf-page-card) {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  column-gap: 8px;
+  justify-content: safe center;
+  align-content: start;
+  align-items: start;
+}
+
+#btn-two-page[aria-pressed="true"] {
+  color: white;
+  background: #1d4ed8;
+}
+
 .pdf-page-card {
   position: relative;
   box-shadow: 0 10px 30px rgba(0,0,0,0.35);

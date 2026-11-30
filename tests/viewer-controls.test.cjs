@@ -160,3 +160,19 @@ test('unresolved questions show a warning without rendering or broadcasting a PD
   assert.equal(events.length, 0);
   assert.equal(context.window.DashboardMeeting.getTarget().mode, 'toc');
 });
+
+test('two-page mode fits locally and restores the previous zoom after TOC navigation', async () => {
+  const { context, elements, events } = viewer();
+  const button = elements.get('btn-toggle-sidebar');
+  elements.set('btn-two-page', button);
+  await context.openQuestion(1, true, false);
+  await context.toggleTwoPageView();
+  assert.equal(button.attributes['aria-pressed'], 'true');
+  assert.equal(elements.get('pdf-viewport').classList.contains('two-page'), true);
+  assert.equal(elements.get('zoom-level').innerText, '180%');
+  await context.openTocView(true, false);
+  await context.toggleTwoPageView();
+  assert.equal(button.attributes['aria-pressed'], 'false');
+  assert.equal(elements.get('zoom-level').innerText, '140%');
+  assert.equal(events.length, 0);
+});

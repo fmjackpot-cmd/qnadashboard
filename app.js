@@ -12,6 +12,8 @@ let currentPdfFileName = "";
 const DEFAULT_SCALE = 1.4;
 let currentScale = DEFAULT_SCALE;
 let zoomMode = 'manual';
+let twoPageView = false;
+let singlePageZoom;
 let selectedQuestionId = null;
 let currentQuestion = null;
 let currentViewMode = 'question'; // 'question' | 'toc'
@@ -1525,8 +1527,8 @@ async function calcFitScale(samplePdfPageNum) {
     const availableWidth = viewportContainer.clientWidth - paddingDeduction;
 
     if (availableWidth <= 100 || croppedWidth <= 0) return 1.15;
-    const fitScale = availableWidth / croppedWidth;
-    return Math.max(0.6, Math.min(3.0, fitScale));
+    const pageWidth = twoPageView ? (availableWidth - 8) / 2 : availableWidth;
+    return Math.max(twoPageView ? 0.05 : 0.6, Math.min(3.0, pageWidth / croppedWidth));
   } catch (err) {
     console.error("Error calculating fit scale:", err);
     return 1.15;
@@ -1780,9 +1782,24 @@ async function openQuestion(questionId, autoFit = true, broadcast = true) {
   await renderCurrentView(autoFit);
 }
 
+function toggleTwoPageView() {
+  twoPageView = !twoPageView;
+  document.getElementById('btn-two-page').setAttribute('aria-pressed', String(twoPageView));
+  document.getElementById('pdf-viewport').classList.toggle('two-page', twoPageView);
+  if (twoPageView) {
+    singlePageZoom = { mode: zoomMode, scale: currentScale };
+    zoomMode = 'fit';
+  } else {
+    zoomMode = singlePageZoom.mode;
+    currentScale = singlePageZoom.scale;
+  }
+  if (!currentPdfDoc) return;
+  return currentViewMode === 'toc' ? openTocView(true, false) : renderCurrentView(true);
+}
+
 function applyZoom(newScale) {
   zoomMode = 'manual';
-  currentScale = Math.max(0.6, Math.min(2.5, newScale));
+  currentScale = Math.max(twoPageView ? 0.05 : 0.6, Math.min(2.5, newScale));
   if (currentViewMode === 'toc') {
     openTocView(false, false);
   } else {
@@ -1983,6 +2000,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnZoomIn = document.getElementById('btn-zoom-in');
   const btnZoomOut = document.getElementById('btn-zoom-out');
   const btnZoomFit = document.getElementById('btn-zoom-fit');
+  document.getElementById('btn-two-page').onclick = toggleTwoPageView;
 
   if (btnZoomIn) {
     btnZoomIn.onclick = () => applyZoom(currentScale + 0.15);
