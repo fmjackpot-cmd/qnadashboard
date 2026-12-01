@@ -1,5 +1,7 @@
 // PDF.js Worker Configuration
 const localViewerOnly = window.location?.protocol === 'file:';
+const localTocCacheStorageKey = 'qnadashboard.local-toc.v1';
+const localTocCacheLimit = 12;
 let localPdfWorkerReady;
 if (window.pdfjsLib) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -208,7 +210,7 @@ function setupApiKeyModal() {
 let pdfToPrintedMap = {};
 
 // Fast extraction of all pages text and bottom printed page numbers from PDF
-async function extractAllPagesText(pdfDoc) {
+async function extractAllPagesText(pdfDoc, detectType = false) {
   const pages = [];
   const maxPages = pdfDoc.numPages;
   pdfToPrintedMap = {};
@@ -249,7 +251,7 @@ async function extractAllPagesText(pdfDoc) {
       pages.push({
         pageNum: p,
         text: str,
-        layout: (currentDocumentType === 'receipt' && detectedPrintedPage === null) || (/소\s*관\s*부\s*서/.test(str) && /쪽\s*번\s*호/.test(str)) || isGroupedAuditToc(str)
+        layout: ((detectType || currentDocumentType === 'receipt') && detectedPrintedPage === null) || (/소\s*관\s*부\s*서/.test(str) && /쪽\s*번\s*호/.test(str)) || isGroupedAuditToc(str)
           ? items.filter(it => it.str?.trim()).map(it => ({ text: it.str, x: it.transform[4] / unscaled.width, y: it.transform[5] })) : [],
         footerText: footerRaw,
         printedPage: detectedPrintedPage
@@ -258,7 +260,7 @@ async function extractAllPagesText(pdfDoc) {
       if (detectedPrintedPage !== null && !isNaN(detectedPrintedPage) && detectedPrintedPage > 0) {
         pdfToPrintedMap[p] = detectedPrintedPage;
       }
-      if (currentDocumentType === 'receipt') page.cleanup?.();
+      if (detectType || currentDocumentType === 'receipt') page.cleanup?.();
     } catch (err) {
       if (currentDocumentType === 'receipt') throw new Error(`PDF ${p}쪽을 읽지 못했습니다. 파일을 다시 확인해주세요.`);
       pages.push({ pageNum: p, text: "", footerText: "", printedPage: null });
@@ -1199,7 +1201,7 @@ ${contextText}
   return [];
 }
 
-async function parseUploadedPdf(pdfDoc, fileName) {
+async function parseUploadedPdf(pdfDoc, fileName, detectType = false) {
   const loadingOverlay = document.getElementById('ai-loading-overlay');
   const loadingTitle = document.getElementById('ai-loading-title');
   const loadingDesc = document.getElementById('ai-loading-desc');
@@ -1210,7 +1212,17 @@ async function parseUploadedPdf(pdfDoc, fileName) {
 
   // 1. Fast Full Text Extraction
   currentTocReview = null;
-  const pageTexts = await extractAllPagesText(pdfDoc);
+  const pageTexts = await extractAllPagesText(pdfDoc, detectType);
+  if (detectType) {
+    const hasReceiptTable = pageTexts.some(({ text }) => {
+      const compact = text.replace(/\s/g, '');
+      return compact.includes('소관부서') && compact.includes('요구자료') && compact.includes('쪽번호');
+    });
+    const hasBudgetToc = pageTexts.some(({ text }) =>
+      /목\s*차\s*□[^□]+?[·ㆍ∙.…]{3,}\s*\d+/.test(text) ||
+      (/C\s*ONTENTS/i.test(text) && /목\s*차/.test(text) && /(?:세입|세출)\s*예산/.test(text)));
+    currentDocumentType = hasReceiptTable || hasBudgetToc ? 'receipt' : 'questions';
+  }
   if (currentDocumentType === 'receipt') {
     const parsed = parseBudgetExplanationToc(pageTexts) || parseReceiptToc(pageTexts);
     currentItems = parsed.items;
@@ -1865,6 +1877,39 @@ function applyZoom(newScale) {
 // 7. PDF FILE LOADING & DYNAMIC REFRESH PIPELINE
 // ==========================================================================
 
+async function loadLocalToc(pdfDoc, fileName, cacheKey) {
+  let entries = [];
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(localTocCacheStorageKey) || '[]');
+    if (Array.isArray(saved)) entries = saved.filter(entry => typeof entry?.key === 'string');
+  } catch {
+    // The viewer can still parse PDFs when browser storage is unavailable.
+  }
+  const cached = entries.find(entry => entry.key === cacheKey && entry.pageCount === pdfDoc.numPages &&
+    Array.isArray(entry.items) && entry.items.length && Array.isArray(entry.tocPages) && entry.pageLabels);
+  if (cached) {
+    currentDocumentType = cached.documentType === 'receipt' ? 'receipt' : 'questions';
+    currentItems = cached.items;
+    tocPages = cached.tocPages;
+    pdfToPrintedMap = cached.pageLabels;
+    currentTocReview = cached.review;
+  } else {
+    await parseUploadedPdf(pdfDoc, fileName, true);
+  }
+  if (!currentItems.length) return;
+  const entry = cached || {
+    key: cacheKey, pageCount: pdfDoc.numPages, documentType: currentDocumentType, items: currentItems, tocPages,
+    pageLabels: pdfToPrintedMap, review: currentTocReview
+  };
+  try {
+    window.localStorage.setItem(localTocCacheStorageKey, JSON.stringify(
+      [entry, ...entries.filter(previous => previous.key !== cacheKey)].slice(0, localTocCacheLimit)
+    ));
+  } catch {
+    // A full or disabled cache must never block viewing.
+  }
+}
+
 async function loadPdfBuffer(buffer, fileName, hosted = false, documentType = 'questions') {
   const task = pdfLoadQueue.catch(() => {}).then(() => loadPdfBufferNow(buffer, fileName, hosted, documentType));
   pdfLoadQueue = task;
@@ -1913,12 +1958,26 @@ async function loadPdfBufferNow(buffer, fileName, hosted = false, documentType =
       const hash = await (window.DashboardHash ? window.DashboardHash.digest(currentPdfBytes) : window.crypto.subtle.digest('SHA-256', currentPdfBytes));
       meetingDocument.id = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     }
+    let cacheKey;
+    if (localViewerOnly) {
+      try {
+        const digest = window.DashboardHash
+          ? await window.DashboardHash.digest(buffer)
+          : await window.crypto.subtle.digest('SHA-256', buffer);
+        const contentHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+        cacheKey = contentHash;
+      } catch {
+        // Opening the file does not depend on fingerprinting.
+      }
+    }
     const uint8 = new Uint8Array(buffer);
     const loadingTask = pdfjsLib.getDocument({ data: uint8, isEvalSupported: false });
     currentPdfDoc = await loadingTask.promise;
     
     // Dynamic Adaptive Parsing for Uploaded PDF
-    await parseUploadedPdf(currentPdfDoc, fileName);
+    if (cacheKey) await loadLocalToc(currentPdfDoc, fileName, cacheKey);
+    else await parseUploadedPdf(currentPdfDoc, fileName, localViewerOnly);
+    meetingDocument.documentType = currentDocumentType;
 
     // Initial Start: Open Question 1 or TOC
     if (currentItems.length > 0) {
@@ -2011,9 +2070,7 @@ function handleDroppedFiles(dataTransfer) {
   }
 
   if (file) {
-    const localType = localViewerOnly && !meetingDocument.ready
-      ? document.getElementById('local-pdf-type')?.value : undefined;
-    processPdfFile(file, localType);
+    processPdfFile(file);
   } else {
     console.warn("No file detected in dropped dataTransfer");
   }

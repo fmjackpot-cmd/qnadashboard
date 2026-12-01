@@ -640,6 +640,8 @@ body.lan .start-panel { width: min(960px, 100%); }
 .start-status[data-state="error"] { color: #fca5a5; }
 .start-local-pdf { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 24px; }
 .start-local-pdf select { padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; }
+.pdf-viewer-only .start-local-pdf label,
+.pdf-viewer-only #local-pdf-type,
 .pdf-viewer-only .start-options,
 .pdf-viewer-only .start-description,
 .pdf-viewer-only #start-status,

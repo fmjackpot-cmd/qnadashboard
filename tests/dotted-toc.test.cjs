@@ -31,8 +31,9 @@ test('reads budget explanation overview and department TOCs in an excerpt', asyn
     ['사업 내역', 87]
   ];
   ctx.extractAllPagesText = async () => input.map(([text, printedPage], i) => ({ text, printedPage, pageNum: i + 1 }));
-  vm.runInContext("currentDocumentType = 'receipt'; geminiApiKey = 'verification-key'", ctx);
-  await ctx.parseUploadedPdf({ numPages: input.length }, 'budget.pdf');
+  vm.runInContext("geminiApiKey = 'verification-key'", ctx);
+  await ctx.parseUploadedPdf({ numPages: input.length }, 'budget.pdf', true);
+  assert.equal(vm.runInContext('currentDocumentType', ctx), 'receipt');
   const rows = Array.from(vm.runInContext('currentItems', ctx));
   assert.deepEqual(Array.from(vm.runInContext('tocPages', ctx)), [1, 2, 4, 9]);
   assert.deepEqual(rows.map(row => row.title), ['세입예산', '보통교부금', '세출예산', '본청', '공보관', '교육공보활동지원']);
@@ -52,7 +53,8 @@ test('splits the supplementary budget PDF by leader-dot TOC pages, with or witho
       getViewport: () => ({ width: 595, height: 842 }),
       getTextContent: async () => ({ items: [{ str: pages[p - 1].text, transform: [1, 0, 0, 1, 100, 238] }] })
     }) };
-    await ctx.parseUploadedPdf(doc, 'supplementary.pdf');
+    await ctx.parseUploadedPdf(doc, 'supplementary.pdf', true);
+    assert.equal(vm.runInContext('currentDocumentType', ctx), 'questions');
     const rows = vm.runInContext('currentItems', ctx);
     assert.deepEqual(Array.from(vm.runInContext('tocPages', ctx)), [3]);
     assert.deepEqual(Array.from(rows, r => r.startPdfPage), [4, 5, 6, 9, 11, 12, 14, 15]);

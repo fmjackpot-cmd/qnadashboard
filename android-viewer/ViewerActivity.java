@@ -21,6 +21,7 @@ public final class ViewerActivity extends Activity {
         super.onCreate(savedState);
         WebView browser = new WebView(this);
         browser.getSettings().setJavaScriptEnabled(true);
+        browser.getSettings().setDomStorageEnabled(true);
         browser.getSettings().setAllowFileAccess(false);
         browser.getSettings().setAllowContentAccess(true);
         browser.setWebViewClient(new WebViewClient() {

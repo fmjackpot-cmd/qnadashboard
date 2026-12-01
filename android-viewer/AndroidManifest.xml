@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.qnadashboard.pdfviewer.standalone" android:versionCode="2" android:versionName="1.1">
+    package="org.qnadashboard.pdfviewer.standalone" android:versionCode="3" android:versionName="1.2">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <application android:label="예상질의 PDF 뷰어" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
