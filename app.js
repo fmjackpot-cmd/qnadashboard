@@ -1,4 +1,6 @@
 // PDF.js Worker Configuration
+const localViewerOnly = window.location?.protocol === 'file:';
+let localPdfWorkerReady;
 if (window.pdfjsLib) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 }
@@ -1891,12 +1893,28 @@ async function loadPdfBufferNow(buffer, fileName, hosted = false, documentType =
   currentQuestion = null;
 
   try {
+    if (typeof pdfjsLib === 'undefined') throw new Error('PDF 모듈을 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 새로고침해주세요.');
+    if (localViewerOnly) {
+      // A script tag lets PDF.js use its in-page worker on file URLs.
+      localPdfWorkerReady ||= new Promise((resolve, reject) => {
+        const worker = document.createElement('script');
+        worker.src = pdfjsLib.GlobalWorkerOptions.workerSrc;
+        worker.onload = resolve;
+        worker.onerror = () => {
+          localPdfWorkerReady = null;
+          worker.remove();
+          reject(new Error('PDF 모듈을 불러오지 못했습니다. 인터넷 연결을 확인해주세요.'));
+        };
+        document.head.appendChild(worker);
+      });
+      await localPdfWorkerReady;
+    }
     if (window.DashboardHash || window.crypto?.subtle) {
       const hash = await (window.DashboardHash ? window.DashboardHash.digest(currentPdfBytes) : window.crypto.subtle.digest('SHA-256', currentPdfBytes));
       meetingDocument.id = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     }
     const uint8 = new Uint8Array(buffer);
-    const loadingTask = pdfjsLib.getDocument({ data: uint8 });
+    const loadingTask = pdfjsLib.getDocument({ data: uint8, isEvalSupported: false });
     currentPdfDoc = await loadingTask.promise;
     
     // Dynamic Adaptive Parsing for Uploaded PDF
@@ -1915,6 +1933,12 @@ async function loadPdfBufferNow(buffer, fileName, hosted = false, documentType =
     meetingDocument.ready = true;
     const uploadOverlay = document.getElementById('upload-overlay');
     if (uploadOverlay) uploadOverlay.style.display = 'none';
+    const shell = document.getElementById('dashboard-shell');
+    if (shell) {
+      shell.dataset.starting = 'false';
+      shell.inert = false;
+      shell.ariaHidden = 'false';
+    }
     window.dispatchEvent(new CustomEvent('dashboard-document-ready'));
     return true;
   } catch (err) {
@@ -1926,7 +1950,7 @@ async function loadPdfBufferNow(buffer, fileName, hosted = false, documentType =
   }
 }
 
-function processPdfFile(file) {
+function processPdfFile(file, localDocumentType) {
   if (!file) return;
 
   const fileName = file.name || '';
@@ -1938,8 +1962,8 @@ function processPdfFile(file) {
     return;
   }
 
-  if (window.MeetingFiles?.startWithFile(file)) return;
-  if (window.MeetingFiles?.isAdmin()) {
+  if (!localDocumentType && window.MeetingFiles?.startWithFile(file)) return;
+  if (!localDocumentType && window.MeetingFiles?.isAdmin()) {
     window.MeetingFiles.share(file).catch(() => {});
     return;
   }
@@ -1947,7 +1971,7 @@ function processPdfFile(file) {
   const reader = new FileReader();
   reader.onload = (ev) => {
     if (ev.target && ev.target.result) {
-      loadPdfBuffer(ev.target.result, file.name, false, currentDocumentType);
+      loadPdfBuffer(ev.target.result, file.name, false, localDocumentType || currentDocumentType);
     }
   };
   reader.onerror = (err) => {
@@ -1987,7 +2011,9 @@ function handleDroppedFiles(dataTransfer) {
   }
 
   if (file) {
-    processPdfFile(file);
+    const localType = localViewerOnly && !meetingDocument.ready
+      ? document.getElementById('local-pdf-type')?.value : undefined;
+    processPdfFile(file, localType);
   } else {
     console.warn("No file detected in dropped dataTransfer");
   }
@@ -2040,7 +2066,12 @@ window.addEventListener('drop', (e) => {
 
 document.addEventListener('DOMContentLoaded', () => {
   // 1. Initialize API Key from .env or localStorage
-  initApiKey();
+  if (localViewerOnly) {
+    document.body.classList.add('pdf-viewer-only');
+    document.getElementById('start-heading').textContent = 'PDF 뷰어';
+  } else {
+    initApiKey();
+  }
   setupApiKeyModal();
   setupSidebarTabs();
 
@@ -2110,6 +2141,14 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // 6. File Selection Inputs
+  const localPdfFile = document.getElementById('local-pdf-file');
+  if (localPdfFile) {
+    document.getElementById('start-local-pdf').onclick = () => localPdfFile.click();
+    localPdfFile.onchange = () => {
+      processPdfFile(localPdfFile.files[0], document.getElementById('local-pdf-type').value);
+      localPdfFile.value = '';
+    };
+  }
   const fileInput = document.getElementById('file-input');
   if (fileInput) {
     fileInput.addEventListener('change', (e) => {

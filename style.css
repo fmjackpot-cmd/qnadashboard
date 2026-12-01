@@ -638,6 +638,14 @@ body.lan .start-panel { width: min(960px, 100%); }
 .start-option .start-option-link { display: flex; align-items: center; gap: 10px; margin-top: 6px; color: #93c5fd; font-size: 13px; font-weight: 700; }
 .start-status { margin-top: 24px; color: #94a3b8; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
 .start-status[data-state="error"] { color: #fca5a5; }
+.start-local-pdf { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-top: 24px; }
+.start-local-pdf select { padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; }
+.pdf-viewer-only .start-options,
+.pdf-viewer-only .start-description,
+.pdf-viewer-only #start-status,
+.pdf-viewer-only #meeting-open,
+.pdf-viewer-only #btn-ai-settings,
+.pdf-viewer-only .start-panel > a { display: none; }
 @media (max-width: 520px) {
   .start-options { grid-template-columns: 1fr; gap: 12px; margin-top: 24px; }
   .start-option { padding: 20px; gap: 10px; }

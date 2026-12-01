@@ -21,7 +21,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 
   <!-- External Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=20261127-mobile-sidebar">
+  <link rel="stylesheet" href="style.css?v=20261201-pdf-viewer">
 </head>
 <body>
 
@@ -183,6 +183,15 @@
           <span>회의 이름을 입력하면<br>자료가 자동으로 열립니다.</span>
           <span class="start-option-link">회의 입장 <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></span>
         </button>
+      </div>
+      <div class="start-local-pdf">
+        <label for="local-pdf-type">자료 형식</label>
+        <select id="local-pdf-type">
+          <option value="questions">예상질의·답변서</option>
+          <option value="receipt">설명자료</option>
+        </select>
+        <button type="button" id="start-local-pdf" class="btn-modal-primary">PDF만 열기</button>
+        <input type="file" id="local-pdf-file" accept="application/pdf,.pdf" hidden>
       </div>
       <p id="start-status" class="start-status" role="status" aria-live="polite">참여자는 별도의 PDF 파일이나 관리자 키가 필요하지 않습니다.</p>
       <!-- web-supervisor-start -->
@@ -356,8 +365,8 @@
   </dialog>
   <script src="dashboard-config.js?v=20261103-empty-start" defer></script>
   <script src="sha256.js" defer></script>
-  <script src="app.js?v=20261120-body-headings" defer></script>
+  <script src="app.js?v=20261201-pdf-viewer" defer></script>
   <script src="message-media.js?v=20261115-attachments" defer></script>
-  <script src="live-session.js?v=20261120-room-feedback" defer></script>
+  <script src="live-session.js?v=20261201-pdf-viewer" defer></script>
 </body>
 </html>

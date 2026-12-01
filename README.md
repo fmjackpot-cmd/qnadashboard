@@ -4,6 +4,10 @@ PDF 자료를 업로드해 관리자와 참여자가 함께 열람하는 브라�
 
 ## 로컬 실행
 
+PDF를 혼자 열람할 때는 Windows 뷰어 ZIP을 풀고 `run-viewer.bat`을 더블클릭하세요. 브라우저에서 자료 형식(**예상질의·답변서 / 설명자료**)을 선택하고 **PDF만 열기**를 누르면 됩니다. Windows 뷰어 ZIP과 Android APK는 PDF 라이브러리를 포함하므로 Node.js, npm, 회의 키, 인터넷 연결 없이 열람할 수 있습니다. 소스 폴더의 배치파일을 바로 실행하면 PDF 라이브러리를 인터넷에서 읽습니다. 배포된 웹사이트의 첫 화면에서도 **PDF만 열기**를 사용할 수 있습니다.
+
+Android 뷰어는 Android 8.0 이상에서 기기의 파일 선택기로 PDF를 엽니다. Windows ZIP 및 APK 빌드에는 `scripts/package-viewer.py --help`를 참고하세요. `--dependencies`에는 `pdfjs-dist@3.11.174`와 `pdf-lib@1.17.1`이 설치된 `node_modules`를 지정하고, pdf-lib의 배포 라이선스를 패키지의 `LICENSE` 파일로 준비합니다. APK 빌드에는 Android SDK 플랫폼 35, Build Tools 35.0.0, Java 컴파일러와 서명 키가 필요합니다.
+
 `.env.example`을 참고해 로컬 `.env`에 `ABLY_API_KEY`와 6자 이상의 `MEETING_ADMIN_KEY`를 설정한 뒤 실행합니다. 실제 키는 Git에 올리지 않습니다.
 
 ```powershell

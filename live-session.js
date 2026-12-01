@@ -380,6 +380,7 @@
   if (!root.document) return;
 
   document.addEventListener('DOMContentLoaded', () => {
+    if (root.location?.protocol === 'file:') return;
     const el = id => document.getElementById(id);
     const dialog = el('meeting-dialog');
     const status = el('meeting-status');
