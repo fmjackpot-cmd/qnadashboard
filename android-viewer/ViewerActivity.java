@@ -13,7 +13,7 @@ import android.widget.Toast;
 
 public final class ViewerActivity extends Activity {
     private static final int PICK_PDF = 1;
-    private static final String VIEWER_URL = "file:///android_asset/index.html";
+    private static final String VIEWER_URL = "file:///android_asset/index.html?android=1";
     private ValueCallback<Uri[]> pendingFile;
 
     @Override

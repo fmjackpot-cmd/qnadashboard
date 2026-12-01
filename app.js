@@ -1877,7 +1877,7 @@ async function loadPdfBufferNow(buffer, fileName, hosted = false, documentType =
     return;
   }
 
-  currentPdfBytes = buffer.slice(0);
+  currentPdfBytes = localViewerOnly ? null : buffer.slice(0);
   ++viewRenderRevision;
   currentDocumentType = documentType === 'receipt' ? 'receipt' : 'questions';
   currentDepartment = '';
@@ -1909,7 +1909,7 @@ async function loadPdfBufferNow(buffer, fileName, hosted = false, documentType =
       });
       await localPdfWorkerReady;
     }
-    if (window.DashboardHash || window.crypto?.subtle) {
+    if (currentPdfBytes && (window.DashboardHash || window.crypto?.subtle)) {
       const hash = await (window.DashboardHash ? window.DashboardHash.digest(currentPdfBytes) : window.crypto.subtle.digest('SHA-256', currentPdfBytes));
       meetingDocument.id = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     }
@@ -2068,6 +2068,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // 1. Initialize API Key from .env or localStorage
   if (localViewerOnly) {
     document.body.classList.add('pdf-viewer-only');
+    if (window.location.search === '?android=1') document.body.classList.add('android-pdf-viewer');
     document.getElementById('start-heading').textContent = 'PDF 뷰어';
   } else {
     initApiKey();
@@ -2232,12 +2233,16 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('resize', () => {
     updateSidebarToggle();
     clearTimeout(windowResizeTimer);
-    windowResizeTimer = setTimeout(() => {
+    windowResizeTimer = setTimeout(async () => {
+      if (localViewerOnly && (!meetingDocument.ready || zoomMode !== 'fit')) return;
+      const viewport = localViewerOnly ? document.getElementById('pdf-viewport') : null;
+      const progress = viewport ? viewport.scrollTop / (viewport.scrollHeight || 1) : 0;
       if (currentViewMode === 'toc') {
-        openTocView(true, false);
+        await openTocView(true, false);
       } else {
-        renderCurrentView(true);
+        await renderCurrentView(true);
       }
+      if (viewport) viewport.scrollTop = progress * viewport.scrollHeight;
     }, 120);
   });
 

@@ -18,7 +18,9 @@ def stage_viewer(assets, dependencies):
     for name in ('style.css', 'sha256.js', 'dashboard-config.js', 'message-media.js', 'live-session.js', 'manifest.json'):
         shutil.copyfile(ROOT / name, assets / name)
     html = (ROOT / 'index.html').read_text(encoding='utf-8')
-    html = re.sub(r'<link[^>]+(?:pretendard|font-awesome|manifest.json)[^>]+>', '', html)
+    html = re.sub(r'<link[^>]+(?:pretendard|manifest.json)[^>]+>', '', html)
+    html = html.replace('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
+                        './vendor/fontawesome/css/all.min.css')
     html = html.replace(PDF_CDN, './vendor/').replace(
         'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/', './vendor/')
     (assets / 'index.html').write_text(html, encoding='utf-8')
@@ -31,6 +33,12 @@ def stage_viewer(assets, dependencies):
         for name in names:
             shutil.copyfile(dependencies / package / name, vendor / Path(name).name)
         shutil.copyfile(dependencies / package / 'LICENSE', vendor / (package + '-LICENSE'))
+    icons = dependencies / '@fortawesome/fontawesome-free'
+    icon_assets = vendor / 'fontawesome'
+    (icon_assets / 'css').mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(icons / 'css/all.min.css', icon_assets / 'css/all.min.css')
+    shutil.copytree(icons / 'webfonts', icon_assets / 'webfonts', dirs_exist_ok=True)
+    shutil.copyfile(icons / 'LICENSE.txt', icon_assets / 'LICENSE.txt')
 
 
 def run(*command):

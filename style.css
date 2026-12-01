@@ -646,6 +646,27 @@ body.lan .start-panel { width: min(960px, 100%); }
 .pdf-viewer-only #meeting-open,
 .pdf-viewer-only #btn-ai-settings,
 .pdf-viewer-only .start-panel > a { display: none; }
+.android-pdf-viewer #btn-fullscreen,
+.android-pdf-viewer .toolbar-divider { display: none; }
+
+@container (max-width: 560px) {
+  .android-pdf-viewer .viewer-toolbar {
+    height: auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 4px 6px;
+  }
+  .android-pdf-viewer .viewer-toolbar > .tool-group {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .android-pdf-viewer .viewer-toolbar .btn-tool { min-height: 40px; padding-inline: 7px; }
+  .android-pdf-viewer #btn-select-file .btn-text-responsive,
+  .android-pdf-viewer #btn-zoom-fit .btn-text-hide { display: inline !important; }
+}
 @media (max-width: 520px) {
   .start-options { grid-template-columns: 1fr; gap: 12px; margin-top: 24px; }
   .start-option { padding: 20px; gap: 10px; }
