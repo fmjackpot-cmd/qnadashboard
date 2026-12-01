@@ -43,7 +43,7 @@
 
       <!-- Sidebar View Mode Tabs -->
       <div class="sidebar-tabs">
-        <button class="tab-btn active" id="tab-btn-grid" data-mode="grid" title="3열 번호 버튼 모드">
+        <button class="tab-btn active" id="tab-btn-grid" data-mode="grid" title="번호 버튼 모드">
           <i class="fa-solid fa-table-cells"></i>
           <span id="grid-button-label">번호 버튼</span>
         </button>
@@ -288,7 +288,7 @@
     </section>
     <form id="meeting-form">
       <label for="meeting-room">회의 이름</label>
-      <input id="meeting-room" name="room" maxlength="64" pattern="[a-zA-Z0-9가-힣ㄱ-ㅎㅏ-ㅣ _\-]{1,64}" required autocomplete="off" placeholder="예: 2026 행정사무감사">
+      <input id="meeting-room" name="room" maxlength="64" pattern="[a-zA-Z0-9가-힣ㄱ-ㅎㅏ-ㅣ _\-]{1,64}" required autocomplete="off" placeholder="예: 2027 예산안 심의">
       <button type="submit" id="meeting-viewer">회의 참여하기</button>
       <fieldset id="meeting-admin-fields" hidden disabled>
       <label for="meeting-key">관리자 인증키</label>
@@ -297,7 +297,7 @@
       <fieldset class="document-type-options">
         <legend>자료구분</legend>
         <label><input id="meeting-type-questions" type="radio" name="documentType" value="questions" checked> 예상질의·답변서</label>
-        <label><input id="meeting-type-receipt" type="radio" name="documentType" value="receipt"> 행정사무감사 수감자료</label>
+        <label><input id="meeting-type-receipt" type="radio" name="documentType" value="receipt"> 설명자료</label>
       </fieldset>
       <label for="meeting-pdf">회의 PDF <small>관리자만 선택 · 최대 50MB</small></label>
       <input id="meeting-pdf" type="file" accept="application/pdf,.pdf">

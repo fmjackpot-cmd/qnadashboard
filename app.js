@@ -985,6 +985,69 @@ function sidebarButtonLabel(item) {
   return currentListOrder === 'category' && item.categoryNumber ? item.categoryNumber : Number(item.id);
 }
 
+function parseBudgetExplanationToc(pageTexts) {
+  const overview = new Map();
+  const detail = [];
+  const toc = new Set();
+  const printedToPdf = new Map();
+  const coverPages = new Map();
+  const sectionPrefix = '[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+|[IVX]+|[가-하]\\s*\\.|\\d+\\s*\\)';
+  const overviewRow = new RegExp(`(?:^|\\s)(${sectionPrefix})\\s+([^\\d]+?)\\s+(\\d{1,4})(?=\\s|$)`, 'g');
+  const coverPrefix = new RegExp(`^\\s*(?:${sectionPrefix})\\s+`);
+
+  for (const page of pageTexts) {
+    const compact = page.text.replace(/\s/g, '');
+    if (compact.includes('CONTENTS') && compact.includes('목차')) {
+      const rows = [...page.text.matchAll(overviewRow)].filter(([, , title]) => /[가-힣]/.test(title));
+      if (rows.length) toc.add(page.pageNum);
+      for (const [, prefix, title, printed] of rows) {
+        if (!overview.has(Number(printed))) {
+          overview.set(Number(printed), {
+            prefix, title: title.replace(/\s+/g, ' ').trim(), printed: Number(printed), tocPage: page.pageNum
+          });
+        }
+      }
+    } else if (/목\s*차\s*□/.test(page.text)) {
+      const rows = [...page.text.matchAll(/□\s*([^□]+?)\s*(?:[·ㆍ∙.…]\s*){3,}(\d{1,4})(?=\s|$)/g)];
+      if (rows.length) toc.add(page.pageNum);
+      for (const [, title, printed] of rows) {
+        detail.push({ title: title.replace(/\s+/g, ' ').trim(), printed: Number(printed), tocPage: page.pageNum });
+      }
+    }
+
+    if (page.printedPage && !toc.has(page.pageNum)) printedToPdf.set(page.printedPage, page.pageNum);
+    // Section divider pages may have no printed footer.
+    if (!page.printedPage && !toc.has(page.pageNum) && page.text.trim()) {
+      const cover = titleKey(page.text.replace(coverPrefix, ''));
+      const candidates = coverPages.get(cover) || [];
+      candidates.push(page.pageNum);
+      coverPages.set(cover, candidates);
+    }
+  }
+
+  if (!overview.size && !detail.length) return null;
+  let department = '';
+  const items = [];
+  const labels = Object.fromEntries([...printedToPdf].map(([printed, pdf]) => [pdf, printed]));
+  for (const row of [...overview.values(), ...detail].sort((a, b) => a.printed - b.printed)) {
+    if (row.prefix) department = /^\d/.test(row.prefix) ? row.title : '';
+    else if (overview.has(row.printed)) continue;
+    const covers = row.prefix ? coverPages.get(titleKey(row.title)) : null;
+    const startPdfPage = printedToPdf.get(row.printed) || (covers?.length === 1 ? covers[0] : null);
+    if (!startPdfPage || (items.length && startPdfPage <= items.at(-1).startPdfPage)) continue;
+    labels[startPdfPage] = row.printed;
+    items.push({
+      id: row.printed, title: row.title, tocPage: row.tocPage, startPdfPage,
+      team: department, category: department, departments: department ? [department] : [],
+      officer: '', settle: '', explain: '', attach: '', opinion: ''
+    });
+  }
+  if (!items.length) throw new Error('예산 설명자료 목차에 해당하는 본문을 찾지 못했습니다.');
+  assignQuestionPageRanges(items, { numPages: pageTexts.at(-1).pageNum }, labels, toc, true);
+  Object.assign(pdfToPrintedMap, labels);
+  return { items, tocPages: [...toc] };
+}
+
 function parseReceiptToc(pageTexts) {
   const rows = [], detectedToc = [];
   for (const page of pageTexts) {
@@ -1019,7 +1082,7 @@ function parseReceiptToc(pageTexts) {
         docPage: String(printed), tocPage: page.pageNum, settle: '', explain: '', attach: '', opinion: '' });
     });
   }
-  if (!rows.length) throw new Error('수감자료 목차를 찾지 못했습니다. 자료구분과 PDF 양식을 확인해주세요.');
+  if (!rows.length) throw new Error('설명자료 목차를 찾지 못했습니다. 자료구분과 PDF 양식을 확인해주세요.');
   const declared = pageTexts.reduce((sum, page) => sum + [...page.text.replace(/\s/g, '').matchAll(/(?:공통요구자료|소관요구자료)\((\d+)건\)/g)].reduce((n, match) => n + Number(match[1]), 0), 0);
   if (declared && rows.length !== declared) throw new Error(`목차에 기재된 ${declared}건 중 ${rows.length}건만 읽었습니다. 원본 양식을 확인해주세요.`);
   rows.sort((a, b) => a.id - b.id);
@@ -1147,7 +1210,7 @@ async function parseUploadedPdf(pdfDoc, fileName) {
   currentTocReview = null;
   const pageTexts = await extractAllPagesText(pdfDoc);
   if (currentDocumentType === 'receipt') {
-    const parsed = parseReceiptToc(pageTexts);
+    const parsed = parseBudgetExplanationToc(pageTexts) || parseReceiptToc(pageTexts);
     currentItems = parsed.items;
     tocPages = parsed.tocPages;
     if (loadingOverlay) loadingOverlay.style.display = 'none';
@@ -1340,7 +1403,7 @@ function renderQuestionList() {
     }
 
     if (currentListViewMode === 'grid') {
-      // 1) GRID MODE: 3-column Number Buttons
+      // 1) GRID MODE: Number buttons
       const gridEl = document.createElement('div');
       gridEl.className = 'cat-btn-grid';
 
@@ -1392,9 +1455,12 @@ function renderQuestionList() {
             <span class="q-title-badge">${sidebarButtonLabel(item)}</span>
             <span class="q-title-page-hint">${pageLabel}</span>
           </div>
-          <div class="q-title-text" title="${item.title}">${item.title}</div>
-          ${refsHtml}
         `;
+        const title = document.createElement('div');
+        title.className = 'q-title-text';
+        title.textContent = title.title = item.title;
+        itemEl.appendChild(title);
+        if (refsHtml) itemEl.insertAdjacentHTML('beforeend', refsHtml);
 
         itemEl.addEventListener('click', () => {
           openQuestion(id);
@@ -1441,12 +1507,15 @@ function syncSidebarControls() {
     select.value = currentDepartment;
     select.onchange = () => { currentDepartment = select.value; renderQuestionList(); };
     const count = document.getElementById('receipt-filter-count');
-    if (count) count.textContent = `${getSidebarItems().length}건 · 본청 공통 포함`;
+    if (count) {
+      const common = currentItems.some(item => item.commonToAllDepartments);
+      count.textContent = `${getSidebarItems().length}건${common ? ' · 본청 공통 포함' : ''}`;
+    }
   }
   const label = document.getElementById('grid-button-label');
   if (label) label.textContent = receipt ? '쪽번호 버튼' : '번호 버튼';
   const grid = document.getElementById('tab-btn-grid');
-  if (grid) grid.title = receipt ? '문서 시작 쪽번호로 자료 선택' : '3열 번호 버튼 모드';
+  if (grid) grid.title = receipt ? '문서 시작 쪽번호로 자료 선택' : '번호 버튼 모드';
   const category = document.getElementById('btn-order-category');
   if (category) category.hidden = receipt;
   const number = document.getElementById('btn-order-number');
