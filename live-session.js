@@ -461,7 +461,7 @@
       showDocument: descriptor => root.DashboardMeeting.showDocument(descriptor),
       uploadFile: async (room, file, key) => {
         const url = new URL(root.DASHBOARD_CONFIG?.meetingDocumentEndpoint || '/.netlify/functions/meeting-document', location.href);
-        return uploadPdfParts({ room, file, key, endpoint: url, documentType: el('meeting-type-receipt').checked ? 'receipt' : 'questions',
+        return uploadPdfParts({ room, file, key, endpoint: url, documentType: 'auto',
           onProgress: message => session.onStatus('uploading', message) });
       },
       subscribe: createAblySubscriber({ loadSdk, getToken: room => request(room, null, null, 'token') }),
@@ -557,11 +557,6 @@
     const openMeeting = (role, file = null, intent = role === 'admin' ? 'admin' : 'viewer') => {
       setRole(role, intent);
       if (session.active && intent !== 'create' && !file) { el('meeting-error').textContent = ''; if (!dialog.open) dialog.showModal(); return; }
-      const type = root.DashboardMeeting.getDocument().documentType;
-      if (type) {
-        el('meeting-type-receipt').checked = type === 'receipt';
-        el('meeting-type-questions').checked = type !== 'receipt';
-      }
       pendingStartFile = file;
       el('meeting-pdf').value = '';
       el('meeting-pdf-hint').textContent = file ? `선택한 자료: ${file.name} · 관리자 인증 후 업로드합니다.`

@@ -15,6 +15,34 @@ function parser() {
   return ctx;
 }
 
+test('reads budget explanation overview and department TOCs in an excerpt', async () => {
+  const ctx = parser();
+  const input = [
+    ['Ⅰ 세입예산 5 Ⅱ 세출예산 79 가 . 본청 81 1) 공보관 83 CONTENTS 목 차'],
+    ['Ⅱ 세출예산 79 나 . 직속기관 1021 CONTENTS 목 차'],
+    ['Ⅰ 세입예산'],
+    ['목 차 □ 보통교부금 ··· 9', 7],
+    ['보통교부금', 9],
+    ['Ⅱ 세출예산'],
+    ['가 . 본 청'],
+    ['공보관'],
+    ['목 차 □ 교육공보활동지원 ··· 86 □ 교육소통활동지원 ··· 89', 85],
+    ['교육공보활동지원', 86],
+    ['사업 내역', 87]
+  ];
+  ctx.extractAllPagesText = async () => input.map(([text, printedPage], i) => ({ text, printedPage, pageNum: i + 1 }));
+  vm.runInContext("geminiApiKey = 'verification-key'", ctx);
+  await ctx.parseUploadedPdf({ numPages: input.length }, 'budget.pdf', true);
+  const rows = Array.from(vm.runInContext('currentItems', ctx));
+  assert.deepEqual(Array.from(vm.runInContext('tocPages', ctx)), [1, 2, 4, 9]);
+  assert.deepEqual(rows.map(row => row.title), ['세입예산', '보통교부금', '세출예산', '본청', '공보관', '교육공보활동지원']);
+  assert.deepEqual(rows.map(row => row.startPdfPage), [3, 5, 6, 7, 8, 10]);
+  assert.deepEqual(rows.map(row => row.endPdfPage), [3, 5, 6, 7, 8, 11]);
+  assert.deepEqual(rows.map(ctx.sidebarButtonLabel), [5, 9, 79, 81, 83, 86]);
+  vm.runInContext("currentDepartment = '공보관'", ctx);
+  assert.deepEqual(Array.from(ctx.getSidebarItems(), row => row.id), [83, 86]);
+});
+
 test('splits the supplementary budget PDF by leader-dot TOC pages, with or without an AI key', async () => {
   for (const key of ['', 'verification-key']) {
     const ctx = parser();
@@ -68,7 +96,7 @@ test('preserves headings when teams restart dotted TOC numbers and a row has no 
   assert.deepEqual(Array.from(rows, row => row.docPage), ['1', '3', '5', '7', '8']);
   let requests = 0;
   ctx.fetch = async () => { requests++; throw new Error('Unexpected Gemini request'); };
-  await ctx.parseUploadedPdf({ numPages: 2 }, 'budget.pdf');
+  await ctx.parseUploadedPdf({ numPages: 2 }, 'budget.pdf', true);
   const items = Array.from(vm.runInContext('currentItems', ctx));
   assert.deepEqual(items.map(item => item.id), [1, 2, 3, 4, 5]);
   assert.deepEqual(items.map(ctx.sidebarButtonLabel), [1, 2, 1, 1, 2]);

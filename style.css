@@ -126,7 +126,7 @@ body {
   overflow: hidden;
 }
 
-/* Left Sidebar (Compacted for 3-button columns) */
+/* Left sidebar */
 aside.sidebar {
   width: 195px;
   min-width: 170px;
@@ -167,23 +167,33 @@ aside.sidebar.collapsed + .resizer { display: none; }
 .toc-review ul { margin: 0; padding-inline-start: 1.2em; }
 .toc-review li + li { margin-top: 4px; }
 
-/* Question List Container (Fluid Zero-Scroll Layout with 0.3 Button-Height Gap) */
+/* Scrollable question list */
 .q-list {
   flex: 1;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  height: 100%;
+  min-height: 0;
   padding: clamp(3px, 0.5vh, 6px) 5px;
   gap: var(--cat-gap); /* 카테고리별로 0.3 버튼높이 간격 */
-  overflow-y: auto;
-  scrollbar-width: none; /* Hide scrollbar for Firefox */
-  -ms-overflow-style: none; /* Hide scrollbar for IE/Edge */
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #64748b #e2e8f0;
   box-sizing: border-box;
 }
 
 .q-list::-webkit-scrollbar {
-  display: none; /* Hide scrollbar for Chrome/Safari/Whale/Edge */
+  width: 6px;
+}
+
+.q-list::-webkit-scrollbar-track {
+  background: #e2e8f0;
+}
+
+.q-list::-webkit-scrollbar-thumb {
+  background: #64748b;
+  border-radius: 4px;
 }
 
 /* Category Group Container */
@@ -226,10 +236,10 @@ aside.sidebar.collapsed + .resizer { display: none; }
   white-space: nowrap;
 }
 
-/* Question Number Buttons Grid: Strict 3 items per row */
+/* Fit as many fixed-width number buttons as the sidebar can hold. */
 .cat-btn-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr); /* 행당 3개로 제한 */
+  grid-template-columns: repeat(auto-fill, 34px);
   gap: clamp(2px, 0.4vh, 5px);
 }
 
@@ -240,7 +250,7 @@ aside.sidebar.collapsed + .resizer { display: none; }
   color: #1e293b;
   border-radius: clamp(3px, 0.5vh, 6px);
   height: var(--btn-h);
-  font-size: clamp(0.75rem, 1.35vh, 1.05rem);
+  font-size: clamp(0.75rem, 1.35vh, 0.85rem);
   font-weight: 700;
   cursor: pointer;
   display: flex;
@@ -1140,7 +1150,7 @@ aside.sidebar.mode-title-list {
     .sidebar-mobile-header { justify-content: center; }
     .sidebar-mobile-header > span, .sidebar-tabs .tab-btn i { display: none; }
     .sidebar-tabs .tab-btn { white-space: normal; overflow-wrap: anywhere; }
-    .cat-btn-grid { grid-template-columns: minmax(0, 1fr); }
+    .q-list { padding-inline: 1px; }
     .q-title-item { padding-inline: 3px; }
     .q-title-top-row { flex-wrap: wrap; gap: 2px; }
   }
@@ -1411,11 +1421,6 @@ aside.sidebar.mode-title-list {
 }
 
 
-.meeting-dialog .document-type-options { display: grid; gap: 8px; margin: 14px 0; padding: 0; border: 0; }
-.document-type-options legend { margin-bottom: 8px; color: #334155; font-size: 14px; font-weight: 600; }
-.meeting-dialog .document-type-options label { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; cursor: pointer; }
-.meeting-dialog .document-type-options label:has(input:checked) { border-color: #2563eb; background: #eff6ff; }
-.meeting-dialog .document-type-options input { display: inline-block; width: 16px; min-width: 16px; height: 16px; margin: 0; padding: 0; accent-color: #2563eb; }
 .sidebar-order .tab-btn[hidden], .receipt-department-filter[hidden] { display: none; }
 .receipt-department-filter { padding: 10px 8px; border-bottom: 1px solid var(--border-color); flex-shrink: 0; }
 .receipt-department-filter label { display: block; margin-bottom: 5px; color: #475569; font-size: 0.76rem; font-weight: 600; }

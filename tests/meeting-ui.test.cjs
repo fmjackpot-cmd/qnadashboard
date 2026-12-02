@@ -82,10 +82,8 @@ for (const room of ['audit-2026', '2026 감사 회의']) test('meeting form auth
   assert.equal(elements.has('start-document-type'), false);
   assert.equal(elements.get('meeting-role-switch').hidden, true);
   assert.equal(elements.get('meeting-upload-fields').hidden, false);
-  elements.get('meeting-type-receipt').checked = true;
-  elements.get('meeting-type-questions').checked = false;
   elements.get('start-admin').onclick();
-  assert.equal(elements.get('meeting-type-receipt').checked, true);
+  assert.equal(elements.has('meeting-type-receipt'), false);
   assert.equal(elements.get('meeting-admin-fields').hidden, false);
   assert.equal(elements.get('meeting-admin-fields').disabled, false);
   assert.equal(elements.get('meeting-viewer').hidden, true);
@@ -125,7 +123,7 @@ for (const room of ['audit-2026', '2026 감사 회의']) test('meeting form auth
   assert.equal(writes[0].body.action, 'authenticate');
   assert.equal(writes[0].body.create, true);
   assert.equal(writes[2].body, pdf);
-  assert.equal(writes[2].headers['X-Document-Type'], 'receipt');
+  assert.equal(writes[2].headers['X-Document-Type'], 'auto');
   assert.equal(writes[3].body.action, 'create-document');
   assert.equal(writes[3].body.questionId, 3);
   listeners['dashboard-document-ready']();

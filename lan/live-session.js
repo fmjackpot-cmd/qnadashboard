@@ -476,7 +476,7 @@
       showDocument: descriptor => root.DashboardMeeting.showDocument(descriptor),
       uploadFile: async (room, file, key) => {
         const url = new URL(root.DASHBOARD_CONFIG?.meetingDocumentEndpoint || '/.netlify/functions/meeting-document', location.href);
-        return uploadPdfParts({ room, file, key, endpoint: url, documentType: el('meeting-type-receipt').checked ? 'receipt' : 'questions',
+        return uploadPdfParts({ room, file, key, endpoint: url, documentType: 'auto',
           onProgress: message => session.onStatus('uploading', message) });
       },
       subscribe: root.DASHBOARD_CONFIG?.meetingTransport === 'sse'
@@ -574,11 +574,6 @@
         el('meeting-error').textContent = '';
         if (!dialog.open) dialog.showModal();
         return;
-      }
-      const type = root.DashboardMeeting.getDocument().documentType;
-      if (type) {
-        el('meeting-type-receipt').checked = type === 'receipt';
-        el('meeting-type-questions').checked = type !== 'receipt';
       }
       pendingStartFile = file;
       el('meeting-pdf').value = '';

@@ -81,7 +81,7 @@ export function createDocumentHandler({ documents, meetings, adminKey, now = Dat
       if (action === 'init') {
         let body;
         try { body = JSON.parse(Buffer.from(bytes).toString()); } catch { return json({ error: '업로드 정보가 올바르지 않습니다.' }, 400); }
-        if (!Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_DOCUMENT_BYTES || !/^[a-f0-9]{64}$/.test(body.id || '') || !['questions', 'receipt'].includes(body.documentType)) return json({ error: 'PDF는 최대 50MB이며 올바른 자료구분을 선택해야 합니다.' }, 400);
+        if (!Number.isSafeInteger(body.size) || body.size < 1 || body.size > MAX_DOCUMENT_BYTES || !/^[a-f0-9]{64}$/.test(body.id || '') || !['questions', 'receipt', 'auto'].includes(body.documentType)) return json({ error: 'PDF는 최대 50MB이며 올바른 자료구분을 선택해야 합니다.' }, 400);
         const uploadId = createId();
         const name = Array.from(String(body.name || 'meeting.pdf').replace(/[\x00-\x1f\x7f/\\]/g, '_')).slice(0, 180).join('').trim() || 'meeting.pdf';
         const metadata = { room, name, id: body.id, size: body.size, parts: Math.ceil(body.size / PART_BYTES), documentType: body.documentType, createdAt: now(),
@@ -133,7 +133,7 @@ export function createDocumentHandler({ documents, meetings, adminKey, now = Dat
       name = Array.from(name.replace(/[\x00-\x1f\x7f/\\]/g, '_')).slice(0, 180).join('').trim() || 'meeting.pdf';
       const fileId = createId();
       const documentType = request.headers.get('x-document-type') || 'questions';
-      if (!['questions', 'receipt'].includes(documentType)) return json({ error: '자료구분이 올바르지 않습니다.' }, 400);
+      if (!['questions', 'receipt', 'auto'].includes(documentType)) return json({ error: '자료구분이 올바르지 않습니다.' }, 400);
       const metadata = { room, name, documentType, id: createHash('sha256').update(Buffer.from(bytes)).digest('hex'), createdAt: now() };
       if (purpose) Object.assign(metadata, { purpose, mediaType: imageType || 'application/pdf', size: bytes.byteLength });
       await cleanup();
