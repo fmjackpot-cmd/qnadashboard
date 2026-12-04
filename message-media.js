@@ -106,7 +106,7 @@
       container.hidden = true;
       dialog.classList.remove('has-attachment');
     };
-    const show = async attachment => {
+    const show = async (attachment, range) => {
       clear();
       if (!attachment) return;
       const current = generation;
@@ -122,7 +122,7 @@
       status.setAttribute('role', 'status');
       container.append(status);
       const retry = make('button', '다시 불러오기');
-      retry.type = 'button'; retry.onclick = () => show(attachment);
+      retry.type = 'button'; retry.onclick = () => show(attachment, range);
       try {
         abort = new environment.AbortController();
         const timeoutSignal = environment.AbortSignal.timeout(60000);
@@ -172,7 +172,10 @@
           pdfTask = environment.pdfjsLib.getDocument({ data: bytes, isEvalSupported: false, enableXfa: false });
           const pdf = await pdfTask.promise;
           if (current !== generation) return;
-          let pageNumber = 1, rendering = false;
+          const first = range?.start ?? 1;
+          if (first > pdf.numPages) throw new Error('연결된 원자료 쪽이 PDF 범위를 벗어났습니다.');
+          const last = Math.min(range?.end ?? pdf.numPages, pdf.numPages);
+          let pageNumber = first, rendering = false;
           const previous = make('button', '이전 쪽'), next = make('button', '다음 쪽'), label = make('span');
           previous.type = next.type = 'button';
           controls.append(previous, label, next);
@@ -193,11 +196,11 @@
             } catch (error) {
               if (current === generation) { status.textContent = 'PDF 쪽을 표시하지 못했습니다. 다시 불러와주세요.'; stage.replaceChildren(status, retry); }
             } finally {
-              rendering = false; previous.disabled = pageNumber === 1; next.disabled = pageNumber === pdf.numPages;
+              rendering = false; previous.disabled = pageNumber === first; next.disabled = pageNumber === last;
             }
           };
           previous.onclick = () => render(pageNumber - 1); next.onclick = () => render(pageNumber + 1);
-          await render(1);
+          await render(first);
         }
       } catch (error) {
         if (current !== generation) return;

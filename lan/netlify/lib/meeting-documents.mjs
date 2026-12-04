@@ -25,7 +25,7 @@ export async function cleanupDocuments({ documents, meetings, room, now = Date.n
   const state = await meetings.get(room, { type: 'json', consistency: 'strong' });
   for (const { key } of candidates) {
     const fileId = key.split('/')[0];
-    if (fileId === state?.document?.fileId) continue;
+    if (fileId === state?.document?.fileId || state?.referenceDocuments?.some(document => document.fileId === fileId)) continue;
     // A completed multipart document owns its pending marker and all its parts.
     if (key.endsWith('/pending') && keys.has(fileId)) continue;
     const entry = await documents.getMetadata(key, { consistency: 'strong' });
@@ -133,7 +133,7 @@ export function createDocumentHandler({ documents, meetings, adminKey, now = Dat
       const fileId = createId();
       const documentType = request.headers.get('x-document-type') || 'questions';
       if (!['questions', 'receipt', 'auto'].includes(documentType)) return json({ error: '자료구분이 올바르지 않습니다.' }, 400);
-      const metadata = { room, name, documentType, id: createHash('sha256').update(Buffer.from(bytes)).digest('hex'), createdAt: now() };
+      const metadata = { room, name, documentType, id: createHash('sha256').update(Buffer.from(bytes)).digest('hex'), size: bytes.byteLength, createdAt: now() };
       if (purpose) Object.assign(metadata, { purpose, mediaType: imageType || 'application/pdf', size: bytes.byteLength });
       await cleanup();
       await documents.set(fileId, bytes, { metadata });

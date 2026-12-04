@@ -21,7 +21,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 
   <!-- External Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=20261127-mobile-sidebar">
+  <link rel="stylesheet" href="style.css?v=20261204-references">
 </head>
 <body>
 
@@ -161,6 +161,7 @@
         </div>
       </div>
 
+      <nav id="meeting-references" class="meeting-references" aria-label="연결된 원자료" hidden></nav>
       <!-- PDF Viewport -->
       <div class="pdf-viewport" id="pdf-viewport">
         <!-- Rendered Pages will appear here -->
@@ -353,10 +354,15 @@
       <button type="button" id="meeting-message-close" autofocus>닫기</button>
     </footer>
   </dialog>
+  <dialog id="meeting-reference-dialog" class="meeting-message-dialog" aria-labelledby="meeting-reference-heading">
+    <header class="meeting-message-heading"><h2 id="meeting-reference-heading">연결된 원자료</h2></header>
+    <div id="meeting-reference-media" class="meeting-message-media" hidden></div>
+    <form method="dialog" class="meeting-message-footer"><button type="submit" autofocus>답변으로 돌아가기</button></form>
+  </dialog>
   <script src="dashboard-config.js?v=20261103-empty-start" defer></script>
   <script src="sha256.js" defer></script>
-  <script src="app.js?v=20261120-body-headings" defer></script>
-  <script src="message-media.js?v=20261115-attachments" defer></script>
-  <script src="live-session.js?v=20261120-room-feedback" defer></script>
+  <script src="app.js?v=20261204-references" defer></script>
+  <script src="message-media.js?v=20261204-references" defer></script>
+  <script src="live-session.js?v=20261204-references" defer></script>
 </body>
 </html>

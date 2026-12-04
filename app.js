@@ -30,7 +30,45 @@ let currentDocumentType = 'questions';
 let currentDepartment = '';
 
 function announceNavigation(mode, questionId = null) {
-  window.dispatchEvent(new CustomEvent('dashboard-navigation', { detail: { mode, questionId } }));
+  showMeetingReferences();
+  const answerPage = mode === 'question' ? currentQuestion?.startPdfPage : undefined;
+  const answerTitle = mode === 'question' ? meetingAnswerTitle(currentQuestion) : undefined;
+  window.dispatchEvent(new CustomEvent('dashboard-navigation', { detail: { mode, questionId, answerPage, answerTitle } }));
+}
+
+function meetingAnswerTitle(question) {
+  return question?.title ? Array.from(question.title).slice(0, 180).join('') : undefined;
+}
+
+let referenceViewer;
+function showMeetingReferences(state) {
+  const controls = document.getElementById('meeting-references');
+  const dialog = document.getElementById('meeting-reference-dialog');
+  if (!controls || !dialog) return;
+  if (dialog.open) dialog.close();
+  controls.replaceChildren();
+  const references = state?.references ?? [];
+  for (const reference of references) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn-tool';
+    const range = reference.start === reference.end ? reference.start : reference.start + '~' + reference.end;
+    button.textContent = '원자료 보기 · ' + reference.document.name + ' · PDF ' + range + '쪽';
+    button.onclick = () => {
+      if (!referenceViewer) {
+        referenceViewer = window.MessageMedia.createAttachmentView({
+          container: document.getElementById('meeting-reference-media'), dialog,
+          endpoint: window.DASHBOARD_CONFIG?.meetingDocumentEndpoint || '/.netlify/functions/meeting-document',
+        });
+        dialog.addEventListener('close', () => { if (!dialog.open) referenceViewer.clear(); });
+      }
+      document.getElementById('meeting-reference-heading').textContent = reference.document.name;
+      dialog.showModal();
+      referenceViewer.show(reference.document, reference);
+    };
+    controls.append(button);
+  }
+  controls.hidden = references.length === 0;
 }
 
 window.DashboardMeeting = {
@@ -38,7 +76,8 @@ window.DashboardMeeting = {
   getDocument: () => ({ ...meetingDocument }),
   getFile: () => currentPdfBytes && meetingDocument.ready ? new File([currentPdfBytes], currentPdfFileName, { type: 'application/pdf' }) : null,
   getTarget: () => currentViewMode === 'question' && currentQuestion?.locationBasis !== 'unresolved'
-    ? { mode: 'question', questionId: Number(selectedQuestionId) } : { mode: 'toc', questionId: null },
+    ? { mode: 'question', questionId: Number(selectedQuestionId), answerPage: currentQuestion?.startPdfPage, answerTitle: meetingAnswerTitle(currentQuestion) } : { mode: 'toc', questionId: null },
+  showReferences: showMeetingReferences,
   showDocument: document => loadSharedPdf(document),
   async showTarget(state) {
     if (state.document && (!meetingDocument.hosted || meetingDocument.id !== state.documentId || meetingDocument.shared?.fileId !== state.document.fileId)) {
@@ -49,12 +88,26 @@ window.DashboardMeeting = {
     if (!meetingDocument.ready || meetingDocument.id !== state.documentId) {
       throw new Error('관리자와 PDF 버전이 다릅니다. 같은 배포 주소인지 확인하고 새로고침해주세요.');
     }
-    if (state.mode === 'toc') await openTocView(true, false);
+    if (state.pdfPage !== undefined) {
+      const page = state.pdfPage;
+      if (!Number.isSafeInteger(page) || page < 1 || page > currentPdfDoc.numPages) {
+        throw new Error('관리자가 선택한 PDF 쪽을 찾지 못했습니다.');
+      }
+      const candidates = currentItems.filter(item => item.locationBasis !== 'unresolved' &&
+        item.startPdfPage <= page && page <= (item.endPdfPage ?? item.startPdfPage));
+      const question = (state.answerTitle && candidates.find(item =>
+        meetingAnswerTitle(item)?.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '') === state.answerTitle))
+        || candidates.find(item => item.startPdfPage === state.answerPage) || candidates[0];
+      if (!question) throw new Error('PDF 쪽에 연결된 문항을 찾지 못했습니다.');
+      await openQuestion(question.id, true, false);
+      document.getElementById('q-page-' + page)?.scrollIntoView({ block: 'nearest' });
+    } else if (state.mode === 'toc') await openTocView(true, false);
     else {
       if (!currentItems.some(item => Number(item.id) === state.questionId)) throw new Error('관리자가 선택한 문항을 찾지 못했습니다.');
       if (currentItems.find(item => Number(item.id) === state.questionId)?.locationBasis === 'unresolved') throw new Error('문항의 본문 위치 확인이 필요합니다.');
       await openQuestion(state.questionId, true, false);
     }
+    showMeetingReferences(state);
     closeMobileSidebar();
   }
 };

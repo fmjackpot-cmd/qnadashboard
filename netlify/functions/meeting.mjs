@@ -19,6 +19,8 @@ export const isOpenMeeting = (state, time) => Boolean(state?.document && !state.
 const duplicateMeeting = () => json({ error: '현재 열려 있는 회의 이름입니다. 다른 이름으로 개설하거나 관리자로 참여해주세요.' }, 409);
 
 // Dependencies are injectable so authorization and persistence can be checked locally.
+const validPage = page => Number.isSafeInteger(page) && page > 0;
+
 export function createHandler({ store, documents, adminKey, broker, now = Date.now, revision = randomUUID }) {
   return async request => {
     if (!['GET', 'POST'].includes(request.method)) return json({ error: '허용되지 않은 요청입니다.' }, 405);
@@ -56,7 +58,7 @@ export function createHandler({ store, documents, adminKey, broker, now = Date.n
         if (state?.closed) return json({ error: '종료된 회의입니다. 새 회의 이름으로 개설해주세요.', closed: true }, 410);
         if (body.action === 'authenticate') {
           if (body.create === true && isOpenMeeting(state, now())) return duplicateMeeting();
-          return json({ authenticated: true });
+          return json({ authenticated: true, supportsReferences: true });
         }
       }
       if (body?.action === 'send-message') {
@@ -112,9 +114,65 @@ export function createHandler({ store, documents, adminKey, broker, now = Date.n
       } else if (document && document.id !== body.documentId) {
         return json({ error: '회의 자료로 업로드한 PDF에서 문항을 선택해주세요.' }, 409);
       }
+      if (body.pdfPage !== undefined && (body.mode !== 'toc' || !validPage(body.pdfPage) || !document)) {
+        return json({ error: 'PDF 쪽번호가 올바르지 않습니다.' }, 400);
+      }
+      const answerPage = body.answerPage ?? body.pdfPage;
+      if (body.answerTitle !== undefined && (typeof body.answerTitle !== 'string' || Array.from(body.answerTitle).length > 180)) {
+        return json({ error: '답변 제목이 올바르지 않습니다.' }, 400);
+      }
+      const answerTitle = body.answerTitle?.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      const answerKey = answerTitle ? answerPage + ':' + answerTitle : answerPage;
+      if (answerPage !== undefined && (!validPage(answerPage) || !document ||
+          (body.pdfPage !== undefined && answerPage > body.pdfPage))) {
+        return json({ error: '답변 시작 쪽이 올바르지 않습니다.' }, 400);
+      }
+      const changedDocument = document?.fileId !== previous?.document?.fileId || body.action === 'create-document';
+      let referenceDocuments = changedDocument ? [] : previous?.referenceDocuments || [];
+      let referenceLinks = changedDocument ? {} : previous?.referenceLinks || {};
+      if (body.referenceFileIds !== undefined) {
+        const ids = body.referenceFileIds;
+        if (body.action !== 'create-document' || !documents || !Array.isArray(ids) ||
+            ids.length > 8 || new Set(ids).size !== ids.length || !ids.every(validFileId)) {
+          return json({ error: '원자료 등록 정보가 올바르지 않습니다.' }, 400);
+        }
+        referenceDocuments = await Promise.all(ids.map(async fileId => {
+          const entry = await documents.getMetadata(fileId, { consistency: 'strong' });
+          const metadata = entry?.metadata;
+          if (!metadata || metadata.room !== room || metadata.purpose === 'message' ||
+              metadata.id === document.id || !Number.isSafeInteger(metadata.size) ||
+              now() - metadata.createdAt >= DOCUMENT_RETENTION_MS) return null;
+          return { ...documentInfo(room, fileId, metadata), mediaType: 'application/pdf', size: metadata.size };
+        }));
+        if (referenceDocuments.includes(null) ||
+            new Set(referenceDocuments.map(reference => reference.id)).size !== referenceDocuments.length) {
+          return json({ error: '등록할 원자료를 다시 확인해주세요.' }, 400);
+        }
+      }
+      const registered = new Map(referenceDocuments.map(reference => [reference.fileId, reference]));
+      if (body.references !== undefined) {
+        if (body.pdfPage === undefined || !Array.isArray(body.references) || body.references.length > 8 ||
+            !body.references.every(link => link && registered.has(link.fileId) &&
+              validPage(link.start) && validPage(link.end) && link.start <= link.end)) {
+          return json({ error: '연결할 원자료와 쪽 범위를 확인해주세요.' }, 400);
+        }
+        // Store the links under the answer's first PDF page for both administrator clients.
+        referenceLinks = { ...referenceLinks, [answerKey]: body.references.map(({ fileId, start, end }) => ({ fileId, start, end })) };
+      }
+      const references = (referenceLinks[answerKey] ?? referenceLinks[answerPage] ?? []).map(link => ({
+        document: registered.get(link.fileId), start: link.start, end: link.end
+      }));
       const state = { revision: revision(), sequence: (previous?.sequence || 0) + 1, updatedAt: now(), documentId: body.documentId,
         mode: body.mode, questionId: body.mode === 'question' ? body.questionId : null };
       if (document) state.document = document;
+      if (body.pdfPage !== undefined) state.pdfPage = body.pdfPage;
+      if (answerPage !== undefined) state.answerPage = answerPage;
+      if (answerTitle) state.answerTitle = answerTitle;
+      if (referenceDocuments.length) {
+        state.referenceDocuments = referenceDocuments;
+        state.referenceLinks = referenceLinks;
+        state.references = references;
+      }
       if (body.controllerId) state.controllerId = body.controllerId;
       const written = await store.setJSON(room, state, store.getWithMetadata
         ? (snapshot ? { onlyIfMatch: snapshot.etag } : { onlyIfNew: true }) : undefined);
@@ -124,8 +182,9 @@ export function createHandler({ store, documents, adminKey, broker, now = Date.n
         if (latest?.closed) return json({ error: '종료된 회의입니다. 새 회의 이름으로 개설해주세요.', closed: true }, 410);
         return json({ error: '다른 관리자가 먼저 화면을 변경했습니다. 최신 화면을 확인하고 다시 선택해주세요.', state: latest }, 409);
       }
-      await broker.publish(room, state);
-      return json({ state });
+      const { referenceDocuments: catalogue, referenceLinks: savedLinks, ...navigation } = state;
+      await broker.publish(room, navigation);
+      return json({ state: body.action === 'create-document' ? state : navigation });
     } catch (error) {
       console.error('Meeting state unavailable:', error.name);
       return json({ error: '회의 서버에 연결하지 못했습니다. 잠시 후 다시 시도해주세요.' }, 503);

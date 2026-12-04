@@ -39,8 +39,8 @@
   }
 
   class MeetingSession {
-    constructor({ request, subscribe, uploadFile, showDocument, getTarget, getDocument, showTarget, onStatus = () => {}, onMessage = () => {}, messageStorage, now = Date.now }) {
-      Object.assign(this, { request, subscribe, uploadFile, showDocument, getTarget, getDocument, showTarget, onStatus, onMessage, messageStorage, now });
+    constructor({ request, subscribe, uploadFile, showDocument, getTarget, getDocument, showTarget, showReferences, onStatus = () => {}, onMessage = () => {}, messageStorage, now = Date.now }) {
+      Object.assign(this, { request, subscribe, uploadFile, showDocument, getTarget, getDocument, showTarget, showReferences, onStatus, onMessage, messageStorage, now });
       this.messages = [];
       this.seenMessages = new Set();
       this.dismissedMessages = new Set();
@@ -102,6 +102,7 @@
       this.seenMessages.clear();
       this.dismissedMessages.clear();
       this.onMessage(null);
+      this.showReferences?.();
       this.onStatus('offline');
     }
 
@@ -161,6 +162,7 @@
         this.lastRevision = state.revision;
         this.lastState = state;
         this.pendingState = null;
+        this.showReferences?.(state);
         return Promise.resolve();
       }
       if (this.role === 'admin' && state.controllerId) {
@@ -484,6 +486,7 @@
         : createAblySubscriber({ loadSdk, getToken: room => request(room, null, null, 'token') }),
       getDocument: () => root.DashboardMeeting.getDocument(),
       showTarget: state => root.DashboardMeeting.showTarget(state),
+      showReferences: state => root.DashboardMeeting.showReferences?.(state),
       onStatus: (kind, message) => {
         if (messageDialog.open) root.MessageMedia?.positionMessageDialog(messageDialog);
         status.textContent = message || labels[kind];

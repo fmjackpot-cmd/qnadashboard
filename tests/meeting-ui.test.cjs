@@ -238,7 +238,7 @@ function appContext() {
   const context = {
     console, crypto: webcrypto,
     window: { addEventListener: (name, listener) => { listeners[name] = listener; }, dispatchEvent: event => events.push(event) },
-    document: { addEventListener() {} },
+    document: { addEventListener() {}, getElementById: () => null },
     CustomEvent: class { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } }
   };
   vm.createContext(context);
@@ -251,6 +251,34 @@ function appContext() {
   `, context);
   return { context, events, listeners };
 }
+
+test('reference viewer opens the linked range on demand without changing the answer', async () => {
+  const { context, events } = appContext();
+  const buttons = [];
+  const controls = { replaceChildren: () => { buttons.length = 0; }, append: button => buttons.push(button) };
+  const dialog = { showModal() { this.open = true; }, close() { this.open = false; this.onClose(); },
+    addEventListener(_event, callback) { this.onClose = callback; } };
+  const title = {}, media = {}, calls = [];
+  const nodes = new Map([['meeting-references', controls], ['meeting-reference-dialog', dialog],
+    ['meeting-reference-heading', title], ['meeting-reference-media', media]]);
+  context.document.getElementById = id => nodes.get(id);
+  context.document.createElement = () => ({});
+  context.window.MessageMedia = { createAttachmentView: () => ({
+    show: (document, range) => calls.push([document, range]), clear: () => calls.push('clear')
+  }) };
+  const reference = { document: { name: '설명자료' }, start: 124, end: 127 };
+  const answer = { documentId: 'a'.repeat(64), mode: 'question', questionId: 2, references: [reference] };
+  await context.window.DashboardMeeting.showTarget(answer);
+  assert.equal(calls.length, 0);
+  assert.match(buttons[0].textContent, /설명자료.*124~127/);
+  buttons[0].onclick();
+  assert.equal(dialog.open, true);
+  assert.deepEqual(calls[0], [reference.document, reference]);
+  dialog.close();
+  assert.equal(context.window.DashboardMeeting.getTarget().questionId, 2);
+  assert.equal(events.length, 0);
+  assert.equal(calls.at(-1), 'clear');
+});
 
 test('dropping an attachment in the compose dialog cannot trigger the global meeting PDF replacement', () => {
   const { context, listeners } = appContext();

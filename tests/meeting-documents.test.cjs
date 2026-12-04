@@ -210,9 +210,10 @@ test('incomplete, corrupt, expired, and unauthorized chunk uploads cannot become
   assert.equal(f.published.length, 0);
 });
 
-async function fixture() {
-  const { createDocumentHandler, MAX_PDF_BYTES } = await import('../netlify/lib/meeting-documents.mjs');
-  const { createHandler } = await import('../netlify/functions/meeting.mjs');
+async function fixture(target = 'web') {
+  const prefix = target === 'lan' ? '../lan/' : '../';
+  const { createDocumentHandler, MAX_PDF_BYTES } = await import(prefix + 'netlify/lib/meeting-documents.mjs');
+  const { createHandler } = await import(prefix + 'netlify/functions/meeting.mjs');
   const files = new Map(), states = new Map(), subscribers = new Set(), published = [], order = [];
   let clock = Date.now();
   const subscribe = async (_, handlers) => { subscribers.add(handlers.onState); return () => subscribers.delete(handlers.onState); };
@@ -254,6 +255,54 @@ async function fixture() {
   };
   return { files, states, documents, fileHandler, meeting, uploadFile, request, download, subscribers, published, order, MAX_PDF_BYTES,
     subscribe, now: () => clock, advance: ms => { clock += ms; } };
+}
+
+
+for (const target of ['web', 'lan']) {
+  test(target + ' keeps answers and linked reference ranges across both administrator clients', async () => {
+    const f = await fixture(target);
+    const room = 'references';
+    const { document: answer } = await f.uploadFile(room, pdf('answers'), adminKey);
+    const guide = pdf('explanation');
+    const { document: explanation } = await f.uploadFile(room, guide, adminKey);
+    const { document: audit } = await f.uploadFile(room, pdf('audit'), adminKey);
+    const { document: other } = await f.uploadFile('other', pdf('other'), adminKey);
+    const create = { action: 'create-document', mode: 'toc', documentId: answer.id, fileId: answer.fileId,
+      controllerId: 'local' };
+    await assert.rejects(f.request(room, { ...create, referenceFileIds: [other.fileId] }, adminKey), /원자료/);
+    const { state: opened } = await f.request(room, { ...create, referenceFileIds: [explanation.fileId, audit.fileId] }, adminKey);
+    assert.equal(opened.referenceDocuments.length, 2);
+    assert.equal(opened.document.fileId, answer.fileId);
+    const link = { fileId: explanation.fileId, start: 124, end: 127 };
+    const move = { mode: 'toc', documentId: answer.id, controllerId: 'local', answerPage: 6, pdfPage: 7 };
+    await assert.rejects(f.request(room, { ...move, references: [{ ...link, end: 123 }] }, adminKey), /쪽 범위/);
+    await assert.rejects(f.request(room, { ...move, references: [{ ...link, fileId: other.fileId }] }, adminKey), /쪽 범위/);
+    const { state: sent } = await f.request(room, { ...move, references: [link] }, adminKey);
+    assert.equal(sent.pdfPage, 7);
+    assert.equal(sent.references[0].start, 124);
+    assert.equal(sent.references[0].document.fileId, explanation.fileId);
+    assert.equal(sent.references[0].document.size, guide.size);
+    const live = f.published.at(-1);
+    assert.equal(live.referenceLinks, undefined);
+    assert.equal(live.referenceDocuments, undefined);
+    assert.equal(live.references[0].end, 127);
+    assert(!f.order.includes('download'));
+    assert.equal((await f.request(room)).state.references[0].start, 124);
+    assert.deepEqual(await f.download(live.references[0].document), await guide.arrayBuffer());
+    f.advance(2000);
+    const web = { mode: 'question', questionId: 1, documentId: answer.id, controllerId: 'web' };
+    assert.equal((await f.request(room, { ...web, answerPage: 6 }, adminKey)).state.references[0].start, 124);
+    assert.deepEqual((await f.request(room, { ...web, questionId: 2, answerPage: 8 }, adminKey)).state.references, []);
+    f.advance(2000);
+    const cleared = await f.request(room, { ...move, references: [] }, adminKey);
+    assert.deepEqual(cleared.state.references, []);
+    await f.request(room, { ...move, answerTitle: '특수학급 운영', references: [link] }, adminKey);
+    f.advance(2000);
+    const matching = await f.request(room, { ...web, answerPage: 6, answerTitle: '특수학급 운영?' }, adminKey);
+    assert.equal(matching.state.references[0].start, 124);
+    const samePage = await f.request(room, { ...web, answerPage: 6, answerTitle: '특수학급 배정' }, adminKey);
+    assert.deepEqual(samePage.state.references, []);
+  });
 }
 
 test('admin uploads then downloads the exact object before publishing; participants and late joins switch PDFs automatically', async () => {

@@ -120,6 +120,14 @@ test('PDF popup renders only the selected page, supports page navigation and des
   await next.onclick(); assert.deepEqual(rendered, [1, 2]);
   assert.equal(surface.style.width, '125%', 'page changes retain the selected width scale');
   view.clear(); assert.equal(destroyed, 1);
+  await view.show({ id: createHash('sha256').update(bytes).digest('hex'), size: bytes.length,
+    mediaType: 'application/pdf', name: 'linked.pdf', url: 'https://test.example/media?file=linked' }, { start: 2, end: 3 });
+  assert.deepEqual(rendered, [1, 2, 2]);
+  assert.equal(nodes.filter(node => node.textContent === '이전 쪽').at(-1).disabled, true);
+  await nodes.filter(node => node.textContent === '다음 쪽').at(-1).onclick();
+  assert.deepEqual(rendered, [1, 2, 2, 3]);
+  assert.equal(nodes.filter(node => node.textContent === '다음 쪽').at(-1).disabled, true);
+  view.clear(); assert.equal(destroyed, 2);
 });
 
 test('popup top stays anchored below the PDF toolbar and its maximum height leaves a bottom margin', () => {
