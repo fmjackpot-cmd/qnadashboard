@@ -56,13 +56,18 @@
 }
 
 #meeting-message-open[hidden] { display: none; }
+.meeting-viewer-active :is(#file-tools-divider, #btn-select-file, #btn-ai-settings) { display: none; }
 .meeting-dialog textarea { display: block; width: 100%; min-height: 110px; resize: vertical; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; font-size: 14px; line-height: 1.6; }
 .meeting-dialog .meeting-message-hint { margin: 8px 0; color: #64748b; font-size: 12px; }
 #meeting-message-form { margin-top: 18px; }
 #meeting-message-send { background: #1e40af; color: white; }
 #meeting-message-feedback[data-state="error"] { color: #b91c1c; }
-.meeting-references:not([hidden]) { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; padding: 6px 12px; max-height: 25vh; overflow: auto; background: #f8fafc; }
-.meeting-references button { text-align: left; white-space: normal; }
+.meeting-references:not([hidden]) { display: flex; flex: 0 1 auto; min-width: 70px; max-width: 24%; gap: 4px; overflow-x: auto; }
+.meeting-references .btn-explanation { font-size: var(--question-title-size); line-height: 1.2; background: #0f766e; border-color: #0f766e; color: #fff; font-weight: 700; }
+.meeting-references .btn-explanation:hover { background: #115e59; border-color: #115e59; }
+.meeting-references .btn-explanation:focus-visible { outline: 2px solid #115e59; outline-offset: -2px; }
+.btn-explanation i { margin-right: 4px; }
+.meeting-references button { display: block; max-width: min(230px, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meeting-message-dialog { position: fixed; inset: var(--message-top, 72px) auto auto var(--message-center, 50vw); transform: translateX(-50%); margin: 0; width: var(--message-width, min(1000px, 82vw)); height: auto; max-width: calc(100vw - 24px); max-height: min(var(--message-max-height, calc(100dvh - 84px)), calc(100dvh - var(--message-top, 72px) - 12px)); padding: 0; border: 1px solid #cbd5e1; border-radius: 16px; color: #1e293b; background: #fff; box-shadow: 0 24px 80px #0f172a55; overflow: hidden; }
 .meeting-message-dialog[open] { display: flex; flex-direction: column; }
 .meeting-message-dialog::backdrop { background: #0f172a55; }
@@ -74,9 +79,15 @@
 .has-attachment .meeting-message-body { min-height: 0; max-height: 18dvh; padding: 12px 20px; font-size: clamp(18px, 1.5vw, 26px); }
 .meeting-message-media { min-height: 0; flex: 1 1 auto; display: flex; flex-direction: column; overflow: hidden; padding: 12px 20px; }
 .message-media-controls { display: flex; align-items: center; flex-wrap: wrap; flex-shrink: 0; gap: 8px; margin-bottom: 10px; font-size: 13px; }
+#meeting-reference-heading { min-width: 0; overflow-wrap: anywhere; }
+.meeting-reference-actions { margin-left: auto; display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+#meeting-reference-zoom:empty { display: none; }
+#meeting-reference-zoom .message-media-controls { margin-bottom: 0; }
+.message-media-controls > button:first-child { margin-left: auto; }
+.message-media-page + .message-media-page { margin-top: 8px; }
 .message-media-controls a { margin-right: auto; overflow-wrap: anywhere; color: #1e40af; }
-.meeting-message-media button { border: 1px solid #cbd5e1; border-radius: 7px; padding: 6px 12px; background: #f8fafc; color: #1e293b; cursor: pointer; }
-.meeting-message-media button:disabled { opacity: .5; cursor: default; }
+.meeting-message-media button, #meeting-reference-zoom button { border: 1px solid #cbd5e1; border-radius: 7px; padding: 6px 12px; background: #f8fafc; color: #1e293b; cursor: pointer; }
+.meeting-message-media button:disabled, #meeting-reference-zoom button:disabled { opacity: .5; cursor: default; }
 .message-media-stage { min-height: 0; flex: 0 1 auto; width: 100%; overflow: auto; scrollbar-gutter: stable; }
 .message-media-surface { width: 100%; margin-inline: auto; }
 .message-media-stage img, .message-media-stage canvas { display: block; width: 100%; height: auto; max-width: none; max-height: none; }
@@ -90,7 +101,7 @@
 @media (pointer: coarse), (max-width: 768px) { .meeting-camera-button { display: block; } }
 .meeting-message-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px; border-top: 1px solid #e2e8f0; flex-shrink: 0; }
 .meeting-message-footer span { color: #64748b; font-size: 12px; }
-.meeting-message-footer button { flex-shrink: 0; padding: 10px 26px; border: 0; border-radius: 8px; background: #1e40af; color: white; font-size: 15px; font-weight: 600; cursor: pointer; }
+.meeting-message-footer button, .meeting-reference-back { flex-shrink: 0; padding: 10px 26px; border: 0; border-radius: 8px; background: #1e40af; color: white; font-size: 15px; font-weight: 600; cursor: pointer; }
 .meeting-message-dialog :focus-visible { outline: 3px solid #38bdf8; outline-offset: -3px; }
 @media (max-width: 600px) {
   .meeting-message-dialog { max-width: calc(100vw - 24px); }
@@ -130,8 +141,14 @@ body {
 
 /* Left sidebar */
 aside.sidebar {
-  width: 195px;
-  min-width: 170px;
+  --question-button-width: 34px;
+  --question-button-gap: clamp(2px, 0.4vh, 5px);
+  --question-list-padding: 5px;
+  --question-list-scrollbar: 6px;
+  --four-question-width: calc(4 * var(--question-button-width) + 3 * var(--question-button-gap));
+  --number-sidebar-width: calc(var(--four-question-width) + 2 * var(--question-list-padding) + 2 * var(--question-list-scrollbar) + 1px);
+  width: var(--number-sidebar-width);
+  min-width: 0;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--border-color);
   display: flex;
@@ -176,17 +193,16 @@ aside.sidebar.collapsed + .resizer { display: none; }
   flex-direction: column;
   justify-content: flex-start;
   min-height: 0;
-  padding: clamp(3px, 0.5vh, 6px) 5px;
+  padding: clamp(3px, 0.5vh, 6px) var(--question-list-padding);
   gap: var(--cat-gap); /* 카테고리별로 0.3 버튼높이 간격 */
   overflow: hidden auto;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: #64748b #e2e8f0;
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: auto;
   box-sizing: border-box;
 }
 
 .q-list::-webkit-scrollbar {
-  width: 6px;
+  width: var(--question-list-scrollbar);
 }
 
 .q-list::-webkit-scrollbar-track {
@@ -241,8 +257,8 @@ aside.sidebar.collapsed + .resizer { display: none; }
 /* Fit as many fixed-width number buttons as the sidebar can hold. */
 .cat-btn-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, 34px);
-  gap: clamp(2px, 0.4vh, 5px);
+  grid-template-columns: repeat(auto-fill, var(--question-button-width));
+  gap: var(--question-button-gap);
 }
 
 /* Question Number Button (Height linked to --btn-h) */
@@ -331,6 +347,7 @@ main.viewer-container {
 }
 
 .viewer-toolbar {
+  --question-title-size: clamp(1.25rem, 2.1cqi, 1.72rem);
   background: #ffffff;
   height: 56px;
   display: flex;
@@ -495,7 +512,7 @@ main.viewer-container {
 /* 200% Enlarged Question Title */
 .badge-q-title {
   color: #0f172a;
-  font-size: clamp(1.25rem, 2.1cqi, 1.72rem);
+  font-size: var(--question-title-size);
   font-weight: 800;
   letter-spacing: -0.025em;
   overflow: hidden;
@@ -877,7 +894,7 @@ body.lan .start-panel { width: min(960px, 100%); }
     height: 100vh;
     height: 100dvh;
     padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
-    width: clamp(var(--mobile-sidebar-min-width), var(--mobile-sidebar-width, 86vw), min(86vw, 320px)) !important;
+    width: clamp(var(--mobile-sidebar-min-width), var(--mobile-sidebar-width, var(--number-sidebar-width)), min(86vw, 320px)) !important;
     min-width: 0 !important;
     z-index: 100;
     transform: translateX(-100%);
@@ -926,16 +943,18 @@ body.lan .start-panel { width: min(960px, 100%); }
 
   .viewer-toolbar {
     height: auto;
-    min-height: 88px;
+    min-height: 46px;
     padding: 4px max(4px, env(safe-area-inset-right)) 4px max(4px, env(safe-area-inset-left));
-    flex-wrap: wrap;
+    overflow-x: auto;
     gap: 4px;
   }
 
   .viewer-toolbar > .tool-group {
-    flex: 1 0 100%;
-    width: 100%;
+    flex: 0 0 auto;
   }
+
+  .viewer-toolbar .current-mode-badge { flex: 0 0 8rem; }
+  .viewer-toolbar .meeting-references:not([hidden]) { max-width: 8rem; }
 
   .viewer-toolbar > .right-group {
     justify-content: flex-end;
@@ -951,8 +970,7 @@ body.lan .start-panel { width: min(960px, 100%); }
     display: none !important;
   }
 
-  .btn-text-mobile-menu,
-  #btn-show-toc .btn-text-responsive {
+  .btn-text-mobile-menu {
     display: inline !important;
   }
 

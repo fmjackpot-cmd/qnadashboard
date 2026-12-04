@@ -102,7 +102,7 @@
       this.seenMessages.clear();
       this.dismissedMessages.clear();
       this.onMessage(null);
-      this.showReferences?.();
+      this.showReferences?.(null);
       this.onStatus('offline');
     }
 
@@ -471,6 +471,7 @@
       showTarget: state => root.DashboardMeeting.showTarget(state),
       showReferences: state => root.DashboardMeeting.showReferences?.(state),
       onStatus: (kind, message) => {
+        document.body?.classList.toggle('meeting-viewer-active', session.active && session.role === 'viewer');
         if (messageDialog.open) root.MessageMedia?.positionMessageDialog(messageDialog);
         status.textContent = message || labels[kind];
         status.dataset.state = kind;

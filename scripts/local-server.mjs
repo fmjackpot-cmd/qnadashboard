@@ -75,7 +75,7 @@ export function createLocalServer({ publishDirectory = path.join(root, 'netlify-
         let length = 0;
         for await (const chunk of request) {
           length += chunk.length;
-          if (length > (isDocument ? MAX_PDF_BYTES : 8192)) { response.writeHead(413, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ error: '파일 또는 요청이 너무 큽니다.' })); return; }
+          if (length > (isDocument ? MAX_PDF_BYTES : 131072)) { response.writeHead(413, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ error: '파일 또는 요청이 너무 큽니다.' })); return; }
           chunks.push(chunk);
         }
         const result = await (isDocument ? documentHandler : handler)(new Request(url, { method: request.method, headers: request.headers,

@@ -21,7 +21,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 
   <!-- External Stylesheet -->
-  <link rel="stylesheet" href="style.css?v=20261204-references">
+  <link rel="stylesheet" href="style.css?v=20261204-explanation-font">
 </head>
 <body>
 
@@ -94,34 +94,17 @@
             <span class="btn-text-mobile-menu">목록 숨기기</span>
           </button>
 
-          <!-- Prev/Next Question Quick Buttons -->
-          <div class="tool-group nav-btn-group">
-            <button class="btn-tool btn-nav-q" id="btn-prev-q" title="이전 문항으로 이동">
-              <i class="fa-solid fa-chevron-left"></i>
-            </button>
-            <button class="btn-tool btn-nav-q" id="btn-next-q" title="다음 문항으로 이동">
-              <i class="fa-solid fa-chevron-right"></i>
-            </button>
-          </div>
-
           <!-- Current Mode Status Badge (Number Pill, Title & Related Pages) -->
           <div class="current-mode-badge" id="current-view-mode-badge">
             <span class="badge-q-num-pill" id="badge-q-num-pill">-</span>
             <span id="current-mode-title">PDF 문서를 열어주세요</span>
           </div>
 
-          <!-- TOC View Button -->
-          <button type="button" class="btn-tool btn-meeting" id="meeting-open" data-state="offline" title="회의 연결 및 설정" aria-label="회의 연결 및 설정" aria-haspopup="dialog" aria-controls="meeting-dialog">
-            <i class="fa-solid fa-users" aria-hidden="true"></i>
-            <span class="btn-text-responsive">회의</span>
-          </button>
+          <nav id="meeting-references" class="meeting-references" aria-label="연결된 원자료" hidden></nav>
+
           <button type="button" class="btn-tool" id="meeting-message-open" hidden title="참여자에게 메시지 보내기" aria-label="참여자에게 메시지 보내기" aria-haspopup="dialog" aria-controls="meeting-compose-dialog">
             <i class="fa-solid fa-comment-dots" aria-hidden="true"></i>
             <span class="btn-text-responsive">메시지</span>
-          </button>
-          <button class="btn-tool btn-tool-toc" id="btn-show-toc" title="전체 목차를 세로 스크롤로 연속 열람합니다" aria-label="전체 목차 보기">
-            <i class="fa-solid fa-list-check"></i>
-            <span class="btn-text-responsive">목차 보기</span>
           </button>
         </div>
 
@@ -142,7 +125,7 @@
             <span class="btn-text-hide">맞춤</span>
           </button>
 
-          <div class="toolbar-divider"></div>
+          <div class="toolbar-divider" id="file-tools-divider"></div>
 
           <!-- File Open & Fullscreen Actions -->
           <button class="btn-tool btn-tool-primary" id="btn-select-file" title="다른 PDF 파일 불러오기">
@@ -157,11 +140,14 @@
           <button class="btn-tool" id="btn-fullscreen" title="전체화면 모드 (주소창 숨기기)">
             <i class="fa-solid fa-expand"></i>
           </button>
+          <button type="button" class="btn-tool btn-meeting" id="meeting-open" data-state="offline" title="회의 연결 및 설정" aria-label="회의 연결 및 설정" aria-haspopup="dialog" aria-controls="meeting-dialog">
+            <i class="fa-solid fa-users" aria-hidden="true"></i>
+            <span class="btn-text-responsive">회의</span>
+          </button>
           <input type="file" id="file-input" accept="application/pdf" style="display: none;">
         </div>
       </div>
 
-      <nav id="meeting-references" class="meeting-references" aria-label="연결된 원자료" hidden></nav>
       <!-- PDF Viewport -->
       <div class="pdf-viewport" id="pdf-viewport">
         <!-- Rendered Pages will appear here -->
@@ -355,14 +341,19 @@
     </footer>
   </dialog>
   <dialog id="meeting-reference-dialog" class="meeting-message-dialog" aria-labelledby="meeting-reference-heading">
-    <header class="meeting-message-heading"><h2 id="meeting-reference-heading">연결된 원자료</h2></header>
+    <header class="meeting-message-heading">
+      <h2 id="meeting-reference-heading">연결된 원자료</h2>
+      <div class="meeting-reference-actions">
+        <div id="meeting-reference-zoom"></div>
+        <form method="dialog"><button class="meeting-reference-back" type="submit" autofocus>답변으로 돌아가기</button></form>
+      </div>
+    </header>
     <div id="meeting-reference-media" class="meeting-message-media" hidden></div>
-    <form method="dialog" class="meeting-message-footer"><button type="submit" autofocus>답변으로 돌아가기</button></form>
   </dialog>
   <script src="dashboard-config.js?v=20261103-empty-start" defer></script>
   <script src="sha256.js" defer></script>
-  <script src="app.js?v=20261204-references" defer></script>
-  <script src="message-media.js?v=20261204-references" defer></script>
-  <script src="live-session.js?v=20261204-references" defer></script>
+  <script src="app.js?v=20261204-shared-explanation-index" defer></script>
+  <script src="message-media.js?v=20261204-shared-explanation-index" defer></script>
+  <script src="live-session.js?v=20261204-reference-catalogue" defer></script>
 </body>
 </html>

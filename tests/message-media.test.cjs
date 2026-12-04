@@ -100,33 +100,55 @@ test('image starts at popup width and buttons adjust in bounded steps without im
   view.clear(); assert.equal(container.hidden, true); assert.deepEqual(revoked, ['blob:test']);
 });
 
-test('PDF popup renders only the selected page, supports page navigation and destroys its own PDF on close', async () => {
+test('PDF popup renders nearby pages in scroll order and destroys its own PDF on close', async () => {
   const { nodes, createElement } = dom();
   const bytes = Buffer.from('%PDF-test');
-  const rendered = []; let destroyed = 0;
-  const environment = { document: { createElement }, crypto: webcrypto, AbortController, AbortSignal, Blob,
+  const rendered = []; let destroyed = 0, observer;
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  class IntersectionObserver {
+    constructor(callback, options) { this.callback = callback; this.root = options.root; this.pages = []; observer = this; }
+    observe(sheet) { this.pages.push(sheet); }
+    disconnect() { this.disconnected = true; }
+    intersect(sheet, isIntersecting = true) { this.callback([{ target: sheet, isIntersecting }]); }
+  }
+  const environment = { document: { createElement }, crypto: webcrypto, AbortController, AbortSignal, Blob, IntersectionObserver,
     URL: { createObjectURL: () => 'blob:pdf', revokeObjectURL() {} }, fetch: async () => new Response(bytes),
     pdfjsLib: { getDocument: () => ({ destroy: async () => { destroyed++; }, promise: Promise.resolve({ numPages: 3,
       getPage: async number => ({ getViewport: ({ scale }) => ({ width: 600 * scale, height: 800 * scale }),
         render: () => { rendered.push(number); return { promise: Promise.resolve(), cancel() {} }; } }) }) }) } };
   const dialog = createElement('dialog'), container = createElement('div');
-  const view = createAttachmentView({ dialog, container, environment, endpoint: 'https://test.example/media' });
+  const toolbar = createElement('div');
+  const view = createAttachmentView({ dialog, container, toolbar, environment, endpoint: 'https://test.example/media' });
   await view.show({ id: createHash('sha256').update(bytes).digest('hex'), size: bytes.length,
     mediaType: 'application/pdf', name: 'test.pdf', url: 'https://test.example/media?file=test' });
-  assert.deepEqual(rendered, [1]);
-  const next = nodes.find(node => node.textContent === '다음 쪽');
+  assert.equal(toolbar.children[0].className, 'message-media-controls');
+  assert.equal(container.children[0].className, 'message-media-stage');
+  assert.deepEqual(rendered, []);
+  assert.equal(observer.pages.length, 3);
+  assert.equal(nodes.some(node => node.tag === 'a' || /이전 쪽|다음 쪽/.test(node.textContent || '')), false);
   const surface = nodes.find(node => node.className === 'message-media-surface');
+  const [first, second] = observer.pages;
+  observer.intersect(first);
+  await flush();
+  assert.deepEqual(rendered, [1]);
   nodes.find(node => node.attributes['aria-label'] === '첨부 확대').onclick();
-  await next.onclick(); assert.deepEqual(rendered, [1, 2]);
-  assert.equal(surface.style.width, '125%', 'page changes retain the selected width scale');
-  view.clear(); assert.equal(destroyed, 1);
+  observer.intersect(second);
+  await flush();
+  assert.deepEqual(rendered, [1, 2]);
+  assert.deepEqual(surface.children, observer.pages);
+  assert.equal(surface.style.width, '125%', 'scrolling retains the selected width scale');
+  observer.intersect(first, false);
+  assert.equal(first.children.length, 0);
+  view.clear();
+  assert.equal(observer.disconnected, true);
+  assert.equal(toolbar.children.length, 0);
+  assert.equal(destroyed, 1);
   await view.show({ id: createHash('sha256').update(bytes).digest('hex'), size: bytes.length,
     mediaType: 'application/pdf', name: 'linked.pdf', url: 'https://test.example/media?file=linked' }, { start: 2, end: 3 });
-  assert.deepEqual(rendered, [1, 2, 2]);
-  assert.equal(nodes.filter(node => node.textContent === '이전 쪽').at(-1).disabled, true);
-  await nodes.filter(node => node.textContent === '다음 쪽').at(-1).onclick();
+  assert.equal(observer.pages.length, 2);
+  for (const sheet of observer.pages) observer.intersect(sheet);
+  await flush();
   assert.deepEqual(rendered, [1, 2, 2, 3]);
-  assert.equal(nodes.filter(node => node.textContent === '다음 쪽').at(-1).disabled, true);
   view.clear(); assert.equal(destroyed, 2);
 });
 

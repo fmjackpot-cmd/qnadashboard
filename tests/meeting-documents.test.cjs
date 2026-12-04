@@ -270,7 +270,11 @@ for (const target of ['web', 'lan']) {
     const create = { action: 'create-document', mode: 'toc', documentId: answer.id, fileId: answer.fileId,
       controllerId: 'local' };
     await assert.rejects(f.request(room, { ...create, referenceFileIds: [other.fileId] }, adminKey), /원자료/);
-    const { state: opened } = await f.request(room, { ...create, referenceFileIds: [explanation.fileId, audit.fileId] }, adminKey);
+    const referenceIndexes = { [explanation.fileId]: [[942, 946, 947, 951]] };
+    await assert.rejects(f.request(room, { ...create, referenceFileIds: [explanation.fileId],
+      referenceIndexes: { [other.fileId]: [[942, 946, 947, 951]] } }, adminKey), /색인/);
+    const { state: opened } = await f.request(room, { ...create, referenceFileIds: [explanation.fileId, audit.fileId], referenceIndexes }, adminKey);
+    assert.deepEqual(opened.referenceIndexes, referenceIndexes);
     assert.equal(opened.referenceDocuments.length, 2);
     assert.equal(opened.document.fileId, answer.fileId);
     const link = { fileId: explanation.fileId, start: 124, end: 127 };
@@ -284,7 +288,9 @@ for (const target of ['web', 'lan']) {
     assert.equal(sent.references[0].document.size, guide.size);
     const live = f.published.at(-1);
     assert.equal(live.referenceLinks, undefined);
-    assert.equal(live.referenceDocuments, undefined);
+    assert.equal(live.referenceIndexes, undefined);
+    assert.deepEqual((await f.request(room)).state.referenceIndexes, referenceIndexes);
+    assert.deepEqual(live.referenceDocuments.map(document => document.fileId), [explanation.fileId, audit.fileId]);
     assert.equal(live.references[0].end, 127);
     assert(!f.order.includes('download'));
     assert.equal((await f.request(room)).state.references[0].start, 124);

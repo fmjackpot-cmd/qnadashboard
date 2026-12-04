@@ -44,15 +44,15 @@ export function createHandler({ store, documents, adminKey, broker, now = Date.n
       const origin = request.headers.get('origin');
       if (origin && origin !== url.origin) return json({ error: '다른 사이트에서 제어할 수 없습니다.' }, 403);
       const bodyText = await request.text();
-      if (bodyText.length > 8192) return json({ error: '요청이 너무 큽니다.' }, 413);
+      if (bodyText.length > 131072) return json({ error: '요청이 너무 큽니다.' }, 413);
       let body;
       try { body = JSON.parse(bodyText); } catch { return json({ error: '올바른 JSON 요청이 아닙니다.' }, bodyText.length > 2048 ? 413 : 400); }
-      if (body?.action !== 'send-message' && bodyText.length > 2048) return json({ error: '요청이 너무 큽니다.' }, 413);
+      if (body?.action === 'create-document' ? false : bodyText.length > (body?.action === 'send-message' ? 8192 : 2048)) return json({ error: '요청이 너무 큽니다.' }, 413);
       if (body?.action === 'authenticate') {
         if (body.create === true && await store.get(room, { type: 'json', consistency: 'strong' })) {
           return json({ error: '이미 개설된 회의 이름입니다. 다른 이름으로 개설하거나 관리자로 참여해주세요.' }, 409);
         }
-        return json({ authenticated: true, supportsReferences: true });
+        return json({ authenticated: true, supportsReferences: true, supportsReferenceIndexes: true });
       }
       if (body?.action === 'send-message') {
         if (typeof body.text !== 'string' || body.text.length > 1000 || (!body.text.trim() && !body.attachmentId)) {
@@ -142,6 +142,17 @@ export function createHandler({ store, documents, adminKey, broker, now = Date.n
         }
       }
       const registered = new Map(referenceDocuments.map(reference => [reference.fileId, reference]));
+      let referenceIndexes = changedDocument ? {} : previous?.referenceIndexes || {};
+      if (body.referenceIndexes !== undefined) {
+        const indexes = body.referenceIndexes;
+        if (body.action !== 'create-document' || !indexes || typeof indexes !== 'object' || Array.isArray(indexes) ||
+            !Object.entries(indexes).every(([id, rows]) => registered.has(id) && Array.isArray(rows) && rows.length <= 4096 &&
+              rows.every(row => Array.isArray(row) && row.length === 4 && row.every(validPage) &&
+                row[0] <= row[1] && row[2] <= row[3]))) {
+          return json({ error: '원자료 목차 색인이 올바르지 않습니다.' }, 400);
+        }
+        referenceIndexes = indexes;
+      }
       if (body.references !== undefined) {
         if (body.pdfPage === undefined || !Array.isArray(body.references) || body.references.length > 8 ||
             !body.references.every(link => link && registered.has(link.fileId) &&
@@ -163,6 +174,7 @@ export function createHandler({ store, documents, adminKey, broker, now = Date.n
       if (referenceDocuments.length) {
         state.referenceDocuments = referenceDocuments;
         state.referenceLinks = referenceLinks;
+        if (Object.keys(referenceIndexes).length) state.referenceIndexes = referenceIndexes;
         state.references = references;
       }
       if (body.controllerId) state.controllerId = body.controllerId;
@@ -172,7 +184,7 @@ export function createHandler({ store, documents, adminKey, broker, now = Date.n
         return json({ error: '다른 관리자가 먼저 화면을 변경했습니다. 최신 화면을 확인하고 다시 선택해주세요.',
           state: await store.get(room, { type: 'json', consistency: 'strong' }) }, 409);
       }
-      const { referenceDocuments: catalogue, referenceLinks: savedLinks, ...navigation } = state;
+      const { referenceLinks: savedLinks, referenceIndexes: savedIndexes, ...navigation } = state;
       await broker.publish(room, navigation);
       return json({ state: body.action === 'create-document' ? state : navigation });
     } catch (error) {

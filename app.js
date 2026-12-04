@@ -41,30 +41,135 @@ function meetingAnswerTitle(question) {
 }
 
 let referenceViewer;
+const explanationSections = new Map();
+const sharedExplanationIndexes = new Map();
+
+async function loadExplanationIndex(descriptor) {
+  if (!descriptor.fileId || !descriptor.url) return [];
+  if (sharedExplanationIndexes.has(descriptor.fileId)) return sharedExplanationIndexes.get(descriptor.fileId);
+  try {
+    const room = new URL(descriptor.url, location.href).searchParams.get('room');
+    const endpoint = new URL(window.DASHBOARD_CONFIG?.meetingEndpoint || '/.netlify/functions/meeting', location.href);
+    if (!room) return [];
+    endpoint.searchParams.set('room', room);
+    const response = await fetch(endpoint, {cache: 'no-store'});
+    if (!response.ok) return [];
+    const {state} = await response.json();
+    const document = state?.referenceDocuments?.find(item => item.fileId === descriptor.fileId && item.id === descriptor.id);
+    const index = document ? state.referenceIndexes?.[descriptor.fileId] : undefined;
+    if (Array.isArray(index)) {
+      sharedExplanationIndexes.set(descriptor.fileId, index);
+      return index;
+    }
+  } catch {
+    // Older rooms can use the PDF's embedded table of contents.
+  }
+  return [];
+}
+
+async function expandExplanationRange(pdf, range, descriptor, active) {
+  if (!range?.start) return range;
+  const index = await loadExplanationIndex(descriptor);
+  if (!active()) return range;
+  const shared = index.filter(row => row[2] <= range.end && row[3] >= range.start && row[3] <= pdf.numPages);
+  if (shared.length) return {start: Math.min(range.start, ...shared.map(row => row[2])),
+    end: Math.max(range.end, ...shared.map(row => row[3]))};
+  let sections = explanationSections.get(descriptor.id);
+  if (!sections) {
+    const pages = await extractAllPagesText(pdf, false, {labels: {}, active});
+    if (!active()) return range;
+    try {
+      sections = parseBudgetExplanationToc(pages, {})?.items ?? [];
+    } catch {
+      sections = [];
+    }
+    explanationSections.set(descriptor.id, sections);
+  }
+  const related = sections.filter(item => item.endPdfPage != null &&
+    item.startPdfPage <= range.end && item.endPdfPage >= range.start);
+  if (!related.length) return range;
+  return {
+    start: Math.min(range.start, related[0].startPdfPage),
+    end: Math.max(range.end, related.at(-1).endPdfPage),
+  };
+}
+let referenceDocumentId;
+let referenceCatalogue = [];
+let savedReferences = {};
+
+function meetingReferencesForView(state) {
+  if (state === null || (state?.documentId && state.documentId !== referenceDocumentId)) {
+    referenceDocumentId = state?.documentId;
+    referenceCatalogue = [];
+    savedReferences = {};
+  }
+  if (state?.referenceDocuments) referenceCatalogue = state.referenceDocuments;
+  if (state?.referenceLinks) {
+    const documents = new Map(referenceCatalogue.map(document => [document.fileId, document]));
+    savedReferences = Object.fromEntries(Object.entries(state.referenceLinks).map(([key, links]) => [
+      key, links.filter(link => documents.has(link.fileId)).map(link => ({...link, document: documents.get(link.fileId)})),
+    ]));
+  }
+  if (state?.references && (state.answerPage || state.questionId)) {
+    const key = state.answerTitle ? state.answerPage + ':' + state.answerTitle : state.answerPage ?? 'question:' + state.questionId;
+    savedReferences[key] = state.references;
+  }
+  if (referenceDocumentId !== meetingDocument.id) return [];
+  const page = currentViewMode === 'question' ? currentQuestion?.startPdfPage : undefined;
+  const title = meetingAnswerTitle(currentQuestion)?.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const links = currentViewMode === 'question' ? savedReferences[page + ':' + title] ?? savedReferences[page] ?? savedReferences['question:' + currentQuestion?.id] ?? [] : [];
+  return [...links, ...referenceCatalogue
+    .filter(document => !links.some(link => link.document.fileId === document.fileId))
+    .map(document => ({document}))];
+}
 function showMeetingReferences(state) {
   const controls = document.getElementById('meeting-references');
   const dialog = document.getElementById('meeting-reference-dialog');
   if (!controls || !dialog) return;
   if (dialog.open) dialog.close();
   controls.replaceChildren();
-  const references = state?.references ?? [];
+  const references = meetingReferencesForView(state);
   for (const reference of references) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'btn-tool';
-    const range = reference.start === reference.end ? reference.start : reference.start + '~' + reference.end;
-    button.textContent = '원자료 보기 · ' + reference.document.name + ' · PDF ' + range + '쪽';
+    const explanation = reference.document.documentType === 'budget' || /설명\s*자료/u.test(reference.document.name);
+    button.textContent = explanation ? '설명자료 보기' : '원자료 보기';
+    if (explanation) {
+      button.className += ' btn-explanation';
+      const icon = document.createElement('i');
+      icon.className = 'fa-solid fa-file-lines';
+      icon.setAttribute('aria-hidden', 'true');
+      button.prepend(icon);
+    }
+    button.title = reference.document.name;
     button.onclick = () => {
       if (!referenceViewer) {
         referenceViewer = window.MessageMedia.createAttachmentView({
           container: document.getElementById('meeting-reference-media'), dialog,
+          toolbar: document.getElementById('meeting-reference-zoom'),
           endpoint: window.DASHBOARD_CONFIG?.meetingDocumentEndpoint || '/.netlify/functions/meeting-document',
         });
         dialog.addEventListener('close', () => { if (!dialog.open) referenceViewer.clear(); });
       }
       document.getElementById('meeting-reference-heading').textContent = reference.document.name;
       dialog.showModal();
-      referenceViewer.show(reference.document, reference);
+      const question = currentViewMode === 'question' ? currentQuestion : null;
+      const printedRange = explanation && question ? async () => {
+        const page = await currentPdfDoc.getPage(question.startPdfPage);
+        const text = (await page.getTextContent()).items.map(item => item.str).join(' ');
+        const match = (question.explain || '').match(/^\s*([\d,]+)(?:\s*[-–—~〜～]\s*([\d,]+))?\s*(?:쪽)?\s*$/u)
+          || text.match(/설\s*명\s*자\s*료\s*([\d,]+)(?:\s*[-–—~〜～]\s*([\d,]+))?/u);
+        if (!match) return null;
+        const start = Number(match[1].replaceAll(',', ''));
+        const end = Number((match[2] || match[1]).replaceAll(',', ''));
+        if (start < 1 || end < start) return null;
+        const index = await loadExplanationIndex(reference.document);
+        const related = index.filter(row => row[0] <= end && row[1] >= start);
+        return related.length ? {start: Math.min(...related.map(row => row[2])),
+          end: Math.max(...related.map(row => row[3])), physical: true} : {start, end};
+      } : undefined;
+      referenceViewer.show(reference.document, reference, printedRange, explanation ? expandExplanationRange : undefined);
     };
     controls.append(button);
   }
@@ -261,12 +366,14 @@ function setupApiKeyModal() {
 let pdfToPrintedMap = {};
 
 // Fast extraction of all pages text and bottom printed page numbers from PDF
-async function extractAllPagesText(pdfDoc, detectType = false) {
+async function extractAllPagesText(pdfDoc, detectType = false, referenceScan) {
   const pages = [];
   const maxPages = pdfDoc.numPages;
-  pdfToPrintedMap = {};
+  const labels = referenceScan ? referenceScan.labels : (pdfToPrintedMap = {});
+  const receipt = !referenceScan && currentDocumentType === 'receipt';
 
   for (let p = 1; p <= maxPages; p++) {
+    if (referenceScan && !referenceScan.active()) return pages;
     try {
       const page = await pdfDoc.getPage(p);
       const textContent = await page.getTextContent();
@@ -302,22 +409,22 @@ async function extractAllPagesText(pdfDoc, detectType = false) {
       pages.push({
         pageNum: p,
         text: str,
-        layout: ((detectType || currentDocumentType === 'receipt') && detectedPrintedPage === null) || (/소\s*관\s*부\s*서/.test(str) && /쪽\s*번\s*호/.test(str)) || isGroupedAuditToc(str)
+        layout: ((detectType || receipt) && detectedPrintedPage === null) || (/소\s*관\s*부\s*서/.test(str) && /쪽\s*번\s*호/.test(str)) || isGroupedAuditToc(str)
           ? items.filter(it => it.str?.trim()).map(it => ({ text: it.str, x: it.transform[4] / unscaled.width, y: it.transform[5] })) : [],
         footerText: footerRaw,
         printedPage: detectedPrintedPage
       });
 
       if (detectedPrintedPage !== null && !isNaN(detectedPrintedPage) && detectedPrintedPage > 0) {
-        pdfToPrintedMap[p] = detectedPrintedPage;
+        labels[p] = detectedPrintedPage;
       }
-      if (detectType || currentDocumentType === 'receipt') page.cleanup?.();
+      if (referenceScan || detectType || receipt) page.cleanup?.();
     } catch (err) {
-      if (currentDocumentType === 'receipt') throw new Error(`PDF ${p}쪽을 읽지 못했습니다. 파일을 다시 확인해주세요.`);
+      if (receipt) throw new Error(`PDF ${p}쪽을 읽지 못했습니다. 파일을 다시 확인해주세요.`);
       pages.push({ pageNum: p, text: "", footerText: "", printedPage: null });
     }
     if (p % 25 === 0) {
-      const progress = typeof document !== 'undefined' && document.getElementById('ai-loading-desc');
+      const progress = !referenceScan && typeof document !== 'undefined' && document.getElementById('ai-loading-desc');
       if (progress) progress.innerText = `PDF 분석 중 · ${p}/${maxPages}쪽`;
       if (typeof setTimeout !== 'undefined') await new Promise(resolve => setTimeout(resolve, 0));
     }
@@ -325,12 +432,12 @@ async function extractAllPagesText(pdfDoc, detectType = false) {
 
   // Smooth interpolation for missing printed pages between known printed pages
   for (let p = 2; p < maxPages; p++) {
-    if (!pdfToPrintedMap[p] && pdfToPrintedMap[p - 1] && pdfToPrintedMap[p + 1]) {
-      const prev = pdfToPrintedMap[p - 1];
-      const next = pdfToPrintedMap[p + 1];
+    if (!labels[p] && labels[p - 1] && labels[p + 1]) {
+      const prev = labels[p - 1];
+      const next = labels[p + 1];
       if (next === prev + 2) {
         const interpolated = prev + 1;
-        pdfToPrintedMap[p] = interpolated;
+        labels[p] = interpolated;
         if (pages[p - 1]) pages[p - 1].printedPage = interpolated;
       }
     }
@@ -1040,7 +1147,7 @@ function sidebarButtonLabel(item) {
   return currentListOrder === 'category' && item.categoryNumber ? item.categoryNumber : Number(item.id);
 }
 
-function parseBudgetExplanationToc(pageTexts) {
+function parseBudgetExplanationToc(pageTexts, pageLabelMap = pdfToPrintedMap) {
   const overview = new Map();
   const detail = [];
   const toc = new Set();
@@ -1099,7 +1206,7 @@ function parseBudgetExplanationToc(pageTexts) {
   }
   if (!items.length) throw new Error('예산 설명자료 목차에 해당하는 본문을 찾지 못했습니다.');
   assignQuestionPageRanges(items, { numPages: pageTexts.at(-1).pageNum }, labels, toc, true);
-  Object.assign(pdfToPrintedMap, labels);
+  Object.assign(pageLabelMap, labels);
   return { items, tocPages: [...toc] };
 }
 
@@ -1724,10 +1831,6 @@ async function renderCurrentView(autoFit = true) {
   const qId = Number(q.id) || 1;
   selectedQuestionId = qId;
 
-  // Deactivate TOC button
-  const btnToc = document.getElementById('btn-show-toc');
-  if (btnToc) btnToc.classList.remove('active');
-
   renderQuestionList();
 
   if (q.locationBasis === 'unresolved') {
@@ -1771,10 +1874,8 @@ async function renderCurrentView(autoFit = true) {
     : '';
 
   if (badgeTitle) {
-    const pageLabelStr = q.docPage ? `문서 ${q.docPage}쪽` : `PDF ${q.startPdfPage}p`;
     badgeTitle.innerHTML = `
       <span class="badge-q-title">${q.title}</span>
-      <span class="badge-refs" style="background:#f0fdf4; color:#15803d; border-color:#bbf7d0;">${pageLabelStr}</span>
       ${refsHtml}
     `;
   }
@@ -1858,10 +1959,6 @@ async function openTocView(autoFit = true, broadcast = true) {
   selectedQuestionId = null;
   const revision = ++viewRenderRevision;
   if (broadcast && autoFit) announceNavigation('toc');
-
-  // Activate TOC button
-  const btnToc = document.getElementById('btn-show-toc');
-  if (btnToc) btnToc.classList.add('active');
 
   renderQuestionList();
 
@@ -2149,18 +2246,6 @@ document.addEventListener('DOMContentLoaded', () => {
       } else {
         renderCurrentView(true);
       }
-    };
-  }
-
-  // 4. TOC View Button in Toolbar
-  const btnShowToc = document.getElementById('btn-show-toc');
-  if (btnShowToc) {
-    btnShowToc.onclick = () => {
-      if (!currentPdfDoc) {
-        alert("먼저 PDF 문서를 열어주세요.");
-        return;
-      }
-      openTocView(true);
     };
   }
 
@@ -2463,16 +2548,12 @@ function setupMobileNavigation() {
   const btnToggle = document.getElementById('btn-toggle-sidebar');
   const btnClose = document.getElementById('btn-close-sidebar');
   const backdrop = document.getElementById('sidebar-backdrop');
-  const btnPrev = document.getElementById('btn-prev-q');
-  const btnNext = document.getElementById('btn-next-q');
 
   if (btnToggle) btnToggle.onclick = toggleSidebar;
   updateSidebarToggle();
   if (btnClose) btnClose.onclick = closeMobileSidebar;
   if (backdrop) backdrop.onclick = closeMobileSidebar;
 
-  if (btnPrev) btnPrev.onclick = goToPrevQuestion;
-  if (btnNext) btnNext.onclick = goToNextQuestion;
 
   // Keyboard navigation (Left / Right arrow keys)
   window.addEventListener('keydown', (e) => {

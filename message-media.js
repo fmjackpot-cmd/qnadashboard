@@ -95,18 +95,64 @@
     return bytes;
   }
 
-  function createAttachmentView({ container, dialog, endpoint, environment = root }) {
-    let generation = 0, abort, objectUrl, pdfTask, renderTask;
+  async function locatePrintedRange(pdf, range, active) {
+    const labels = await pdf.getPageLabels?.();
+    const printed = new Map();
+    const read = async number => {
+      if (printed.has(number)) return printed.get(number);
+      const page = await pdf.getPage(number);
+      const {items} = await page.getTextContent();
+      const footer = items.filter(item => item.transform[5] <= 70).map(item => item.str).join(' ');
+      const match = footer.match(/[-—–]\s*(\d{1,5})\s*[-—–]/u)
+        || footer.match(/(?:^|\s)(\d{1,5})\s*$/u);
+      const value = match ? Number(match[1]) : null;
+      printed.set(number, value);
+      page.cleanup?.();
+      return value;
+    };
+    const length = range.end - range.start;
+    const labelled = labels && labels.findIndex((label, index) =>
+      label === String(range.start) && labels[index + length] === String(range.end));
+    if (labels && labelled >= 0 && labels.some((label, index) => label !== String(index + 1))) {
+      return {start: labelled + 1, end: labelled + length + 1};
+    }
+    let low = 1, high = pdf.numPages;
+    while (active() && low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      const number = await read(middle);
+      if (number === null) break;
+      const start = middle + range.start - number;
+      const end = start + length;
+      if (start >= 1 && end <= pdf.numPages && await read(start) === range.start &&
+          await read(end) === range.end) return {start, end};
+      if (number < range.start) low = middle + 1;
+      else high = middle - 1;
+    }
+    for (let start = 1; active() && start + length <= pdf.numPages; start++) {
+      if (await read(start) === range.start && await read(start + length) === range.end) {
+        return {start, end: start + length};
+      }
+    }
+    throw new Error('설명자료의 인쇄 쪽 범위를 찾지 못했습니다.');
+  }
+
+  function createAttachmentView({ container, dialog, endpoint, toolbar, environment = root }) {
+    let generation = 0, abort, objectUrl, pdfTask, observer;
+    const renderTasks = new Set();
     const clear = () => {
-      generation++; abort?.abort(); renderTask?.cancel(); renderTask = null;
+      generation++; abort?.abort();
+      observer?.disconnect(); observer = null;
+      for (const task of renderTasks) task.cancel();
+      renderTasks.clear();
       pdfTask?.destroy()?.catch?.(() => {}); pdfTask = null;
       if (objectUrl) environment.URL.revokeObjectURL(objectUrl);
       objectUrl = null;
       container.replaceChildren();
+      toolbar?.replaceChildren();
       container.hidden = true;
       dialog.classList.remove('has-attachment');
     };
-    const show = async (attachment, range) => {
+    const show = async (attachment, range, printedRange, expandRange) => {
       clear();
       if (!attachment) return;
       const current = generation;
@@ -122,7 +168,7 @@
       status.setAttribute('role', 'status');
       container.append(status);
       const retry = make('button', '다시 불러오기');
-      retry.type = 'button'; retry.onclick = () => show(attachment, range);
+      retry.type = 'button'; retry.onclick = () => show(attachment, range, printedRange, expandRange);
       try {
         abort = new environment.AbortController();
         const timeoutSignal = environment.AbortSignal.timeout(60000);
@@ -134,11 +180,14 @@
         try { bytes = await downloadAttachment(attachment, { endpoint, fetcher: environment.fetch.bind(environment), crypto: environment.crypto, signal: controller.signal }); }
         finally { timeoutSignal.removeEventListener('abort', timeout); }
         if (current !== generation) return;
-        objectUrl = environment.URL.createObjectURL(new environment.Blob([bytes], { type: attachment.mediaType }));
         const controls = make('div', null, 'message-media-controls');
-        const link = make('a', attachment.name || '첨부 다운로드');
-        link.href = objectUrl; link.download = attachment.name || 'attachment';
-        controls.append(link);
+        const isImage = attachment.mediaType.startsWith('image/');
+        if (isImage) {
+          objectUrl = environment.URL.createObjectURL(new environment.Blob([bytes], { type: attachment.mediaType }));
+          const link = make('a', attachment.name || '첨부 다운로드');
+          link.href = objectUrl; link.download = attachment.name || 'attachment';
+          controls.append(link);
+        }
         const smaller = make('button', '−'), larger = make('button', '+'), fit = make('button', '너비 맞춤');
         const zoomLabel = make('span', '100%');
         zoomLabel.setAttribute('aria-live', 'polite');
@@ -146,6 +195,8 @@
         smaller.setAttribute('aria-label', '첨부 축소'); larger.setAttribute('aria-label', '첨부 확대');
         controls.append(smaller, zoomLabel, larger, fit);
         const stage = make('div', null, 'message-media-stage');
+        stage.tabIndex = 0;
+        stage.setAttribute('aria-label', '첨부 미리보기');
         const surface = make('div', null, 'message-media-surface');
         stage.append(surface);
         let zoom = 100;
@@ -154,14 +205,19 @@
           surface.style.width = `${zoom}%`;
           zoomLabel.textContent = `${zoom}%`;
           smaller.disabled = zoom === 50; larger.disabled = zoom === 200;
-          if (zoom === 100) { stage.scrollLeft = 0; stage.scrollTop = 0; }
+          if (zoom === 100) { stage.scrollLeft = 0; if (isImage) stage.scrollTop = 0; }
         };
         smaller.onclick = () => setZoom(zoom - 25);
         larger.onclick = () => setZoom(zoom + 25);
         fit.onclick = () => setZoom(100);
         setZoom(100);
-        container.replaceChildren(controls, stage);
-        if (attachment.mediaType.startsWith('image/')) {
+        if (toolbar) {
+          toolbar.replaceChildren(controls);
+          container.replaceChildren(stage);
+        } else {
+          container.replaceChildren(controls, stage);
+        }
+        if (isImage) {
           const image = make('img');
           image.alt = attachment.name || '관리자가 보낸 이미지';
           image.src = objectUrl;
@@ -172,38 +228,74 @@
           pdfTask = environment.pdfjsLib.getDocument({ data: bytes, isEvalSupported: false, enableXfa: false });
           const pdf = await pdfTask.promise;
           if (current !== generation) return;
-          const first = range?.start ?? 1;
+          const printed = await printedRange?.();
+          if (current !== generation) return;
+          const active = () => current === generation;
+          let resolved = printed?.physical ? printed : printed ? await locatePrintedRange(pdf, printed, active) : range;
+          if (active() && expandRange && !printed?.physical) resolved = await expandRange(pdf, resolved, attachment, active);
+          if (current !== generation) return;
+          const first = resolved?.start ?? 1;
           if (first > pdf.numPages) throw new Error('연결된 원자료 쪽이 PDF 범위를 벗어났습니다.');
-          const last = Math.min(range?.end ?? pdf.numPages, pdf.numPages);
-          let pageNumber = first, rendering = false;
-          const previous = make('button', '이전 쪽'), next = make('button', '다음 쪽'), label = make('span');
-          previous.type = next.type = 'button';
-          controls.append(previous, label, next);
-          const canvas = make('canvas'); surface.append(canvas);
-          const render = async number => {
-            if (rendering || current !== generation) return;
-            rendering = true; previous.disabled = next.disabled = true;
+          const last = Math.min(resolved?.end ?? pdf.numPages, pdf.numPages);
+          const firstPage = await pdf.getPage(first);
+          if (current !== generation) return;
+          const initial = firstPage.getViewport({ scale: 1 });
+          const pageNumbers = new Map();
+          const nearby = new Set();
+          const pending = new Set();
+          const render = async sheet => {
+            if (pending.has(sheet) || sheet.firstChild || current !== generation) return;
+            pending.add(sheet);
+            let task;
             try {
-              const page = await pdf.getPage(number);
-              if (current !== generation) return;
+              const number = pageNumbers.get(sheet);
+              const page = number === first ? firstPage : await pdf.getPage(number);
+              if (current !== generation || !nearby.has(sheet)) return;
               const natural = page.getViewport({ scale: 1 });
               const viewport = page.getViewport({ scale: Math.min(2, 1600 / natural.width, 2200 / natural.height) });
+              const canvas = make('canvas');
               canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
-              renderTask = page.render({ canvasContext: canvas.getContext('2d'), viewport });
-              await renderTask.promise;
-              if (current !== generation) return;
-              pageNumber = number; label.textContent = `${pageNumber} / ${pdf.numPages}쪽`;
-            } catch (error) {
-              if (current === generation) { status.textContent = 'PDF 쪽을 표시하지 못했습니다. 다시 불러와주세요.'; stage.replaceChildren(status, retry); }
+              task = page.render({ canvasContext: canvas.getContext('2d'), viewport });
+              renderTasks.add(task);
+              await task.promise;
+              if (current === generation && nearby.has(sheet)) {
+                sheet.style.aspectRatio = `${natural.width} / ${natural.height}`;
+                sheet.append(canvas);
+              }
+            } catch {
+              if (current === generation && nearby.has(sheet)) {
+                sheet.append(make('p', 'PDF 쪽을 표시하지 못했습니다.'), retry.cloneNode(true));
+                sheet.lastChild.onclick = retry.onclick;
+              }
             } finally {
-              rendering = false; previous.disabled = pageNumber === first; next.disabled = pageNumber === last;
+              pending.delete(sheet);
+              renderTasks.delete(task);
             }
           };
-          previous.onclick = () => render(pageNumber - 1); next.onclick = () => render(pageNumber + 1);
-          await render(first);
+          for (let number = first; number <= last; number++) {
+            const sheet = make('div', null, 'message-media-page');
+            sheet.style.aspectRatio = `${initial.width} / ${initial.height}`;
+            sheet.setAttribute('aria-label', `PDF ${number}쪽`);
+            pageNumbers.set(sheet, number);
+            surface.append(sheet);
+          }
+          observer = new environment.IntersectionObserver(entries => {
+            if (current !== generation) return;
+            for (const { target, isIntersecting } of entries) {
+              if (isIntersecting) {
+                nearby.add(target);
+                void render(target);
+              } else {
+                nearby.delete(target);
+                target.replaceChildren();
+              }
+            }
+          }, { root: stage, rootMargin: '600px 0px' });
+          for (const sheet of pageNumbers.keys()) observer.observe(sheet);
         }
       } catch (error) {
         if (current !== generation) return;
+        toolbar?.replaceChildren();
         status.textContent = error.message || '첨부를 표시하지 못했습니다.';
         container.replaceChildren(status, retry);
       }

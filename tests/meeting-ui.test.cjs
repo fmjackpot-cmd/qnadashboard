@@ -262,7 +262,7 @@ test('reference viewer opens the linked range on demand without changing the ans
   const nodes = new Map([['meeting-references', controls], ['meeting-reference-dialog', dialog],
     ['meeting-reference-heading', title], ['meeting-reference-media', media]]);
   context.document.getElementById = id => nodes.get(id);
-  context.document.createElement = () => ({});
+  context.document.createElement = () => ({ setAttribute() {}, prepend() {} });
   context.window.MessageMedia = { createAttachmentView: () => ({
     show: (document, range) => calls.push([document, range]), clear: () => calls.push('clear')
   }) };
@@ -270,7 +270,7 @@ test('reference viewer opens the linked range on demand without changing the ans
   const answer = { documentId: 'a'.repeat(64), mode: 'question', questionId: 2, references: [reference] };
   await context.window.DashboardMeeting.showTarget(answer);
   assert.equal(calls.length, 0);
-  assert.match(buttons[0].textContent, /설명자료.*124~127/);
+  assert.equal(buttons[0].textContent, '설명자료 보기');
   buttons[0].onclick();
   assert.equal(dialog.open, true);
   assert.deepEqual(calls[0], [reference.document, reference]);
