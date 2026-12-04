@@ -74,12 +74,16 @@ test('image starts at popup width and buttons adjust in bounded steps without im
   const { nodes, createElement } = dom();
   const bytes = Buffer.from('image bytes');
   const revoked = [];
+  let downloads = 0;
   const environment = { document: { createElement }, crypto: webcrypto, AbortController, AbortSignal, Blob,
-    URL: { createObjectURL: () => 'blob:test', revokeObjectURL: url => revoked.push(url) }, fetch: async () => new Response(bytes) };
+    URL: { createObjectURL: () => 'blob:test', revokeObjectURL: url => revoked.push(url) }, fetch: async () => { downloads++; return new Response(bytes); } };
   const dialog = createElement('dialog'), container = createElement('div');
   const view = createAttachmentView({ dialog, container, environment, endpoint: 'https://test.example/media' });
-  await view.show({ id: createHash('sha256').update(bytes).digest('hex'), size: bytes.length,
-    mediaType: 'image/png', name: 'photo.png', url: 'https://test.example/media?file=test' });
+  const attachment = { id: createHash('sha256').update(bytes).digest('hex'), size: bytes.length,
+    mediaType: 'image/png', name: 'photo.png', url: 'https://test.example/media?file=test' };
+  view.prefetch(attachment);
+  await view.show(attachment);
+  assert.equal(downloads, 1);
   const surface = nodes.find(node => node.className === 'message-media-surface');
   const smaller = nodes.find(node => node.attributes['aria-label'] === '첨부 축소');
   const larger = nodes.find(node => node.attributes['aria-label'] === '첨부 확대');

@@ -101,6 +101,7 @@ function meetingReferencesForView(state) {
   if (state === null || (state?.documentId && state.documentId !== referenceDocumentId)) {
     referenceDocumentId = state?.documentId;
     referenceCatalogue = [];
+    referenceViewer?.resetPrefetch?.();
     savedReferences = {};
   }
   if (state?.referenceDocuments) referenceCatalogue = state.referenceDocuments;
@@ -122,6 +123,18 @@ function meetingReferencesForView(state) {
     .filter(document => !links.some(link => link.document.fileId === document.fileId))
     .map(document => ({document}))];
 }
+function ensureReferenceViewer(dialog) {
+  if (!referenceViewer) {
+    referenceViewer = window.MessageMedia.createAttachmentView({
+      container: document.getElementById('meeting-reference-media'), dialog,
+      toolbar: document.getElementById('meeting-reference-zoom'),
+      endpoint: window.DASHBOARD_CONFIG?.meetingDocumentEndpoint || '/.netlify/functions/meeting-document',
+    });
+    dialog.addEventListener('close', () => { if (!dialog.open) referenceViewer.clear(); });
+  }
+  return referenceViewer;
+}
+
 function showMeetingReferences(state) {
   const controls = document.getElementById('meeting-references');
   const dialog = document.getElementById('meeting-reference-dialog');
@@ -129,6 +142,13 @@ function showMeetingReferences(state) {
   if (dialog.open) dialog.close();
   controls.replaceChildren();
   const references = meetingReferencesForView(state);
+  if (state?.referenceDocuments) {
+    for (const document of referenceCatalogue) {
+      if (document.documentType === 'budget' || /설명\s*자료/u.test(document.name)) {
+        ensureReferenceViewer(dialog).prefetch?.(document);
+      }
+    }
+  }
   for (const reference of references) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -144,14 +164,7 @@ function showMeetingReferences(state) {
     }
     button.title = reference.document.name;
     button.onclick = () => {
-      if (!referenceViewer) {
-        referenceViewer = window.MessageMedia.createAttachmentView({
-          container: document.getElementById('meeting-reference-media'), dialog,
-          toolbar: document.getElementById('meeting-reference-zoom'),
-          endpoint: window.DASHBOARD_CONFIG?.meetingDocumentEndpoint || '/.netlify/functions/meeting-document',
-        });
-        dialog.addEventListener('close', () => { if (!dialog.open) referenceViewer.clear(); });
-      }
+      ensureReferenceViewer(dialog);
       document.getElementById('meeting-reference-heading').textContent = reference.document.name;
       dialog.showModal();
       const question = currentViewMode === 'question' ? currentQuestion : null;

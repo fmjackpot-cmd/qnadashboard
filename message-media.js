@@ -138,6 +138,25 @@
 
   function createAttachmentView({ container, dialog, endpoint, toolbar, environment = root }) {
     let generation = 0, abort, objectUrl, pdfTask, observer;
+    const prefetched = new Map();
+    const prefetchKey = attachment => attachment.url + ':' + attachment.id;
+    const resetPrefetch = () => {
+      for (const {controller} of prefetched.values()) controller.abort();
+      prefetched.clear();
+    };
+    const prefetch = attachment => {
+      const key = prefetchKey(attachment);
+      if (prefetched.has(key) || prefetched.size >= 2) return;
+      const controller = new environment.AbortController();
+      const signal = environment.AbortSignal.any([controller.signal, environment.AbortSignal.timeout(60000)]);
+      const promise = downloadAttachment(attachment, {
+        endpoint, fetcher: environment.fetch.bind(environment), crypto: environment.crypto, signal,
+      }).catch(() => {
+        if (prefetched.get(key)?.controller === controller) prefetched.delete(key);
+        return null;
+      });
+      prefetched.set(key, {controller, promise});
+    };
     const renderTasks = new Set();
     const clear = () => {
       generation++; abort?.abort();
@@ -177,7 +196,13 @@
         const timeout = () => controller.abort();
         timeoutSignal.addEventListener('abort', timeout, { once: true });
         let bytes;
-        try { bytes = await downloadAttachment(attachment, { endpoint, fetcher: environment.fetch.bind(environment), crypto: environment.crypto, signal: controller.signal }); }
+        try {
+          const cached = await prefetched.get(prefetchKey(attachment))?.promise;
+          if (current !== generation) return;
+          bytes = cached ? cached.slice() : await downloadAttachment(attachment, {
+            endpoint, fetcher: environment.fetch.bind(environment), crypto: environment.crypto, signal: controller.signal,
+          });
+        }
         finally { timeoutSignal.removeEventListener('abort', timeout); }
         if (current !== generation) return;
         const controls = make('div', null, 'message-media-controls');
@@ -300,7 +325,7 @@
         container.replaceChildren(status, retry);
       }
     };
-    return { show, clear };
+    return { show, clear, prefetch, resetPrefetch };
   }
 
   const api = { prepareMessageFile, downloadAttachment, createAttachmentView, popupGeometry, popupVerticalGeometry, positionMessageDialog };
